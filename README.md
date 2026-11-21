@@ -35,7 +35,8 @@ The agent's commands never see these: bash runs with an allowlisted environment.
 
 ## Using it
 
-There are two commands. A plain `orchestra "task"` is short for `orchestra run "task"`.
+There are two agent commands. A plain `orchestra "task"` is short for `orchestra run "task"`
+(a task that starts with a command's name, like `log` or `chat`, needs the `run`: `orchestra run log the errors`).
 
 ```bash
 orchestra "task"                       # one task: a new session with one turn, then exit
@@ -362,6 +363,7 @@ always comes from the folder the session was created in).
   call is already recorded in `~/.orchestra/`, in more detail than an event could hold.
 - **`~/.orchestra` was readable by other accounts** (folder `755`, records `644`) until
   `launchd/install.sh` makes it `700`. Records hold every prompt and answer, texts included.
+  New day files are created `600` (owner-only); existing ones keep their mode.
 - **The gateway doesn't stream yet** (`stream: true` is refused with a 400). No app needs it today.
 - **A call that times out is retried** (the SDK's default), so a stuck call takes up to about
   30 minutes to fail. Open question Q10 in `docs/requirements.md`.

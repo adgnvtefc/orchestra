@@ -171,8 +171,7 @@ def main(argv: list[str] | None = None) -> None:
     chat_cmd = commands.add_parser("chat", parents=[new_session], help="talk to an agent, turn by turn")
     chat_cmd.add_argument("--resume", metavar="SESSION_ID", help="continue a saved session")
     gateway_cmd = commands.add_parser("gateway", help="serve the chat layer over HTTP, for other apps")
-    gateway_cmd.add_argument("--port", type=int, default=int(os.environ.get("PORT", gateway.DEFAULT_PORT)),
-                             help=f"port on 127.0.0.1 (default: $PORT, else {gateway.DEFAULT_PORT})")
+    gateway_cmd.add_argument("--port", type=int, help=f"port on 127.0.0.1 (default: $PORT, else {gateway.DEFAULT_PORT})")
     log_cmd = commands.add_parser("log", help="read the records back: totals per app, an app's latest records, or one")
     log_cmd.add_argument("app", nargs="?", help="an app: its totals and latest records (default: totals for every app)")
     log_cmd.add_argument("--limit", type=int, default=20, help="how many of the app's latest records to list (default 20)")
@@ -186,7 +185,13 @@ def main(argv: list[str] | None = None) -> None:
     load_dotenv()
 
     if args.command == "gateway":
-        serve_gateway(args.port, gateway_cmd)
+        # $PORT is read only here, so a stray non-number in it can't break the other commands
+        port = args.port or os.environ.get("PORT", gateway.DEFAULT_PORT)
+        try:
+            port = int(port)
+        except ValueError:
+            gateway_cmd.error(f"PORT must be a number, not {port!r}")
+        serve_gateway(port, gateway_cmd)
         return
 
     # The terminal decides how to ask a human; the orchestrator just uses whatever it's given.
@@ -269,6 +274,13 @@ def serve_gateway(port: int, command: argparse.ArgumentParser) -> None:
 def show_log(args: argparse.Namespace, command: argparse.ArgumentParser) -> None:
     """`orchestra log`: one line per app; `orchestra log APP`: its totals, then its latest
     records; `orchestra log --show ID`: one record, whole. Everything to stdout."""
+    try:
+        _print_log(args, command)
+    except ValueError as e:  # a damaged log line: records.read says which file and line
+        command.error(str(e))
+
+
+def _print_log(args: argparse.Namespace, command: argparse.ArgumentParser) -> None:
     if args.show:
         record = records.find(args.show)
         if record is None:

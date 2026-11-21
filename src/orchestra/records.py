@@ -33,6 +33,7 @@ that knows what a record's fields are.
 """
 
 import json
+import os
 import re
 import secrets
 import threading
@@ -108,11 +109,20 @@ def save(record: dict) -> Path:
     path = app_dir(record["app"]) / "log" / f"{record['time'][:10]}.jsonl"
     # default=str: the model's time is already spent, so anything JSON can't encode is
     # written as its str() rather than losing the record
-    line = json.dumps(record, default=str) + "\n"
-    with _write_lock:
+    data = (json.dumps(record, default=str) + "\n").encode()
+    with _write_lock:  # threads in this process
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as file:
-            file.write(line)
+        # One write() of the whole line to a file opened for appending: another *process*
+        # appending to the same file (the gateway and an app both writing one app's log)
+        # can't land in the middle of it, as it could between a buffered file's several
+        # writes. New log files are owner-only: they hold every prompt and answer.
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            written = os.write(fd, data)
+            while written < len(data):  # a regular file takes it all at once; this is only in case
+                written += os.write(fd, data[written:])
+        finally:
+            os.close(fd)
     return path
 
 

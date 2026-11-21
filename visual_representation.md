@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-21, a late server failure (a 200 with only an error) raises `ServerError`; `/<app>/v1/models` on the gateway
+**Last updated:** 2026-11-21, review fixes: a 60 s limit on reading a request, records appended in one write
 
 ---
 

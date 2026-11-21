@@ -171,3 +171,17 @@ class TestSummarize:
         assert records.summarize([]) == {"chats": 0, "tools": 0, "errors": 0, "cut_off": 0,
                                          "tokens": {"prompt": 0, "completion": 0, "cached": 0},
                                          "seconds": 0.0, "first": None, "last": None}
+
+
+class TestSaveWrites:
+    def test_a_new_log_is_owner_only(self, orchestra_dir):
+        path = records.save(records.start("chat", app="jewels"))
+        assert path.stat().st_mode & 0o777 == 0o600
+
+    def test_each_record_is_one_line_even_if_the_os_writes_it_in_pieces(self, orchestra_dir, monkeypatch):
+        import os
+        real = os.write
+        monkeypatch.setattr(records.os, "write", lambda fd, data: real(fd, data[:7]))  # 7 bytes at a time
+        record = {**records.start("chat", app="jewels"), "request": {"messages": ["x" * 100]}}
+        records.save(record)
+        assert list(records.read("jewels")) == [json.loads(json.dumps(record))]

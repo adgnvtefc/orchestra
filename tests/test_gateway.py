@@ -188,6 +188,27 @@ class TestRefused:
         connection.endheaders()
         assert connection.getresponse().status == 411
 
+    def test_a_negative_length(self, serve):
+        url, fake = serve()
+        connection = http.client.HTTPConnection(url.removeprefix("http://"), timeout=10)
+        connection.putrequest("POST", PATH)
+        connection.putheader("Authorization", f"Bearer {KEY}")
+        connection.putheader("Content-Length", "-1")
+        connection.endheaders()
+        assert connection.getresponse().status == 400  # before this, read(-1) waited for the client to hang up
+        assert fake.requests == []
+
+    def test_a_body_that_never_arrives_frees_its_thread(self, serve, monkeypatch):
+        import socket
+        monkeypatch.setattr(gateway.Handler, "timeout", 0.3)
+        url, fake = serve()
+        host, port = url.removeprefix("http://").split(":")
+        with socket.create_connection((host, int(port)), timeout=5) as sock:
+            sock.sendall(f"POST {PATH} HTTP/1.1\r\nAuthorization: Bearer {KEY}\r\nContent-Length: 100\r\n\r\n{{}}".encode())
+            answer = sock.recv(1024)  # the gateway stops waiting for the missing 98 bytes
+        assert answer.startswith(b"HTTP/1.0 408") and b"didn't arrive within 0.3 seconds" in answer
+        assert fake.requests == []
+
     def test_too_large(self, serve, monkeypatch):
         monkeypatch.setattr(gateway, "MAX_BODY", 10)
         url, _ = serve()
@@ -236,7 +257,7 @@ class TestMakeServer:
         with pytest.raises(gateway.MissingAPIKey):
             gateway.make_server(port=0)
 
-    @pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
+    @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "0.0.0.0", "[::1]"])
     def test_refuses_a_model_server_url_that_is_itself(self, monkeypatch, host):
         fake = use_model(monkeypatch, FakeClient([]))
         fake.base_url = f"http://{host}:8123/v1"
@@ -277,10 +298,11 @@ class TestEphemeral:
         assert post(url, path=self.EPHEMERAL)[0] == 502
         assert not orchestra_dir.exists()
 
-    def test_still_needs_the_key(self, serve):
+    def test_still_needs_the_key_and_a_refusal_is_not_logged_either(self, serve, capfd):
         url, fake = serve()
         assert post(url, path=self.EPHEMERAL, key="wrong")[0] == 401
         assert fake.requests == []
+        assert "ephemeral" not in capfd.readouterr().err
 
     def test_an_app_called_ephemeral_is_just_an_app(self, serve, orchestra_dir):
         url, _ = serve([reply("42")])

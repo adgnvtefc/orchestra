@@ -51,6 +51,13 @@ class Refused(Exception):
         self.status, self.message, self.kind = status, message, kind
 
 
+def is_ephemeral(path: str) -> bool:
+    """Whether a request's path asks for ephemeral, known before anything else is checked, so even
+    a refused ephemeral request leaves no log line."""
+    match = _PATH.fullmatch(path.split("?", 1)[0])
+    return bool(match and match[2])
+
+
 def parse_path(method: str, path: str) -> tuple[str, bool, str]:
     """(app, ephemeral, endpoint) for a request: POST /<app>/v1/chat/completions ->
     (<app>, False, "chat/completions"), GET /<app>/ephemeral/v1/models -> (<app>, True, "models").
@@ -93,15 +100,19 @@ def chat_arguments(body: bytes) -> dict:
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "orchestra-gateway"
-    ephemeral = False  # set once the path says so: then this request leaves no trace, not even a log line
+    ephemeral = False  # set from the path first thing: then this request leaves no trace, not even a log line
+    # Seconds a client may take to send its request. Without it, a body shorter than its
+    # Content-Length would hold this request's thread forever.
+    timeout = 60
 
     def do_GET(self):
         if self.path == "/health":  # no key: monitor-hub only needs to know the gateway is up
             self._send(200, b"ok", "text/plain")
             return
+        self.ephemeral = is_ephemeral(self.path)
         try:
             self._check_key()
-            _, self.ephemeral, _ = parse_path("GET", self.path)
+            parse_path("GET", self.path)
             listed = models()
         except Refused as refused:
             self._refuse(refused)
@@ -113,9 +124,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, listed)
 
     def do_POST(self):
+        self.ephemeral = is_ephemeral(self.path)
         try:
             self._check_key()  # first: someone without the key learns nothing, not even which paths exist
-            app, self.ephemeral, _ = parse_path("POST", self.path)
+            app, _, _ = parse_path("POST", self.path)
             arguments = chat_arguments(self._body())
             reply = chat(app=app, ephemeral=self.ephemeral, **arguments)
         except Refused as refused:
@@ -145,9 +157,14 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
             raise Refused(411, "a Content-Length header is required") from None
+        if length < 0:
+            raise Refused(400, "Content-Length can't be negative")
         if length > MAX_BODY:
             raise Refused(413, f"the body is over {MAX_BODY:,} bytes")
-        return self.rfile.read(length)
+        try:
+            return self.rfile.read(length)
+        except TimeoutError:  # the client stopped sending (Handler.timeout): it's the request that failed
+            raise Refused(408, f"the body didn't arrive within {self.timeout} seconds") from None
 
     def _refuse(self, refused: Refused):
         self._send_error(refused.status, {"message": refused.message, "type": refused.kind})
@@ -187,7 +204,7 @@ def make_server(port: int = DEFAULT_PORT) -> Server:
     # Apps reach the gateway by setting *their own* OMLX_BASE_URL to it. If orchestra's own
     # environment (its .env, which textbot and jewels also read) said that, every call would
     # be forwarded back to the gateway, forever.
-    if upstream.hostname in ("127.0.0.1", "localhost") and upstream.port == port:
+    if upstream.hostname in ("127.0.0.1", "localhost", "0.0.0.0", "::1") and upstream.port == port:
         raise ValueError(f"the model server's URL ({upstream.geturl()}, from OMLX_BASE_URL) is the gateway's own "
                          "port: set OMLX_BASE_URL only in the apps that should use the gateway")
     return Server(("127.0.0.1", port), Handler)

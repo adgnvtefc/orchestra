@@ -409,6 +409,18 @@ class TestGateway:
         cli.main(["gateway", "--port", "9001"])
         assert [s.port for s in servers] == [8123, 9001]
 
+    def test_a_port_that_is_not_a_number(self, servers, monkeypatch, capsys):
+        monkeypatch.setenv("PORT", "auto")
+        with pytest.raises(SystemExit) as exit_info:
+            cli.main(["gateway"])
+        assert exit_info.value.code == 2 and "PORT must be a number, not 'auto'" in capsys.readouterr().err
+        assert servers == []
+
+    def test_a_stray_port_doesnt_break_other_commands(self, monkeypatch, capsys):
+        monkeypatch.setenv("PORT", "auto")  # only the gateway reads it
+        cli.main(["log"])
+        assert "no records yet" in capsys.readouterr().out
+
     @pytest.mark.parametrize("problem, message", [
         (cli.MissingAPIKey("OMLX_API_KEY is not set"), "OMLX_API_KEY is not set"),
         (ValueError("the model server's URL is the gateway's own port"), "the gateway's own port"),
@@ -487,6 +499,13 @@ class TestLog:
         with pytest.raises(SystemExit):
             cli.main(["log", "--show", "chat_2026-11-21T00-00-00_000000"])
         assert "no record" in capsys.readouterr().err
+
+    def test_a_damaged_log_is_a_message_not_a_traceback(self, logged, orchestra_dir, capsys):
+        log = orchestra_dir / "jewels" / "log" / "2026-11-21.jsonl"
+        log.write_text(log.read_text() + '{"half\n')
+        with pytest.raises(SystemExit) as exit_info:
+            cli.main(["log"])
+        assert exit_info.value.code == 2 and "2026-11-21.jsonl:3: not a record" in capsys.readouterr().err
 
     @pytest.mark.parametrize("seconds, shown", [(9.84, "9.8s"), (250, "4m 10s"), (41520, "11h 32m")])
     def test_durations(self, seconds, shown):
