@@ -142,5 +142,7 @@ scratchpads (R10–R12), the sandbox holes.
   retry connection errors and 5xx but not timeouts. (b) chaos allows a call 900 s (16K-token
   replies at ~32 tokens/s), longer than orchestra's 600 s, so through the gateway its longest
   calls would get a 504. Raise orchestra's timeout, or let a caller ask for a longer one.
+  Evidence (chaos's own logs, 48 nights, 8,672 replies; time since the previous event): median
+  12 s, p90 77 s, p99 413 s, longest 834 s. 7 took over 600 s; none over 900 s.
 - **Q9. What exactly does a textbot symphony hold?** Likely the contact's notes plus a reference
   to their iMessage history. Decide before building symphonies.
