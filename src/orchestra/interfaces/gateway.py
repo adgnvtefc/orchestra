@@ -1,7 +1,8 @@
 """Gateway: the chat layer over HTTP, so any app in any language gets recorded calls (R15).
 
-    POST /<app>/v1/chat/completions      one model call: chat(app=<app>, ...), recorded under <app>
-    GET  /health                         "ok" (for monitor-hub)
+    POST /<app>/v1/chat/completions             one model call: chat(app=<app>, ...), recorded under <app>
+    POST /<app>/ephemeral/v1/chat/completions   the same, recorded nowhere (R5): not even a log line
+    GET  /health                                "ok" (for monitor-hub)
 
 An app uses the gateway exactly like the model server, with one change, its base URL:
 
@@ -35,7 +36,7 @@ OPTIONS = ("temperature", "max_tokens", "tools")  # passed to the model as given
 # notes, as in chat(metadata=...)), and "stream", but only false (streaming isn't built).
 ACCEPTED = (*REQUIRED, *OPTIONS, "metadata", "stream")
 
-_CHAT_PATH = re.compile(r"/([^/]+)/v1/chat/completions")
+_CHAT_PATH = re.compile(r"/([^/]+)(/ephemeral)?/v1/chat/completions")
 
 
 class Refused(Exception):
@@ -46,8 +47,9 @@ class Refused(Exception):
         self.status, self.message, self.kind = status, message, kind
 
 
-def app_from_path(path: str) -> str:
-    """The app a POST is for: /<app>/v1/chat/completions -> <app>. Refused (404) otherwise."""
+def app_from_path(path: str) -> tuple[str, bool]:
+    """Who a POST is for, and whether it's ephemeral: /<app>/v1/chat/completions -> (<app>, False),
+    /<app>/ephemeral/v1/chat/completions -> (<app>, True). Refused (404) otherwise."""
     match = _CHAT_PATH.fullmatch(path.split("?", 1)[0])
     if not match:
         raise Refused(404, f"no such endpoint {path!r}: POST /<app>/v1/chat/completions", "not_found")
@@ -55,7 +57,7 @@ def app_from_path(path: str) -> str:
         records.check_app(match[1])
     except ValueError as error:
         raise Refused(404, str(error), "not_found") from None
-    return match[1]
+    return match[1], match[2] is not None
 
 
 def chat_arguments(body: bytes) -> dict:
@@ -86,6 +88,7 @@ def chat_arguments(body: bytes) -> dict:
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "orchestra-gateway"
+    ephemeral = False  # set once the path says so: then this request leaves no trace, not even a log line
 
     def do_GET(self):
         if self.path == "/health":
@@ -96,9 +99,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             self._check_key()  # first: someone without the key learns nothing, not even which paths exist
-            app = app_from_path(self.path)
+            app, self.ephemeral = app_from_path(self.path)
             arguments = chat_arguments(self._body())
-            reply = chat(app=app, **arguments)
+            reply = chat(app=app, ephemeral=self.ephemeral, **arguments)
         except Refused as refused:
             self._refuse(refused)
         except MissingAPIKey as error:  # the gateway's own setup is broken, not the request
@@ -107,7 +110,13 @@ class Handler(BaseHTTPRequestHandler):
             status, error_object = error_response(error)
             self._send_error(status, error_object)
         else:
-            self._send_json(200, reply.raw, {"X-Orchestra-Record": reply.id})
+            self._send_json(200, reply.raw, {"X-Orchestra-Record": reply.id} if reply.id else {})
+
+    def log_request(self, code="-", size="-"):
+        """One line per request (method, path, status; never content), except ephemeral ones:
+        those leave no trace at all, not even that they happened."""
+        if not self.ephemeral:
+            super().log_request(code, size)
 
     def _check_key(self):
         header = self.headers.get("Authorization", "")

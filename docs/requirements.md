@@ -36,7 +36,7 @@ they're kept working, not extended, until an app needs them.
 | # | Requirement | Status |
 |---|---|---|
 | R4 | Every model call and tool run is recorded under its app, unless it's ephemeral (R5). Record format: [records.py](../src/orchestra/records.py). | ✅ |
-| R5 | **Ephemeral** chats and sessions leave no record in orchestra: no log lines, no session files, no trace, and no scratchpad left behind. (What they do to a real workspace stays: that's the work.) | ⬜ |
+| R5 | **Ephemeral** chats and sessions leave no record in orchestra: no log lines, no session files, no trace, and no scratchpad left behind. (What they do to a real workspace stays: that's the work.) | 🟡 chats: `chat(ephemeral=True)` and `/<app>/ephemeral/v1`; sessions not yet |
 | R6 | Symphonies are never ephemeral. | ⬜ |
 
 ## Sessions and symphonies
@@ -120,7 +120,7 @@ Replaces the plan in [state-and-direction.md](state-and-direction.md). One commi
    to ~30 minutes to fail (Q10).
 3. ✅ The gateway (R15): built, tested (live too), and ready to be always on (`launchd/`).
 4. textbot through the gateway (R17).
-5. Ephemeral `chat()` (R5).
+5. ✅ Ephemeral `chat()` (R5), and on the gateway (Q6). Ephemeral sessions: with symphonies.
 6. Symphonies, designed around shared notes first (R8), driven by textbot.
 7. `orchestra log`: read records back.
 

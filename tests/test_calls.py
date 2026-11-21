@@ -121,3 +121,25 @@ class TestRecord:
         with pytest.raises(MissingAPIKey):
             chat(app="jewels", model="m", messages=MESSAGES)
         assert read_log(orchestra_dir, "jewels")[0]["error"].startswith("MissingAPIKey")
+
+
+class TestEphemeral:
+    def test_answers_but_records_nothing(self, orchestra_dir):
+        result = ask(FakeClient([reply("42", reasoning="6*7")]), ephemeral=True)
+        assert (result.content, result.reasoning, result.id) == ("42", "6*7", None)
+        assert not orchestra_dir.exists()  # not even the app's folder
+
+    def test_a_failure_is_raised_and_not_recorded(self, orchestra_dir):
+        with pytest.raises(ConnectionError):
+            ask(FakeClient([ConnectionError("server gone")]), ephemeral=True)
+        assert not orchestra_dir.exists()
+
+    def test_the_app_is_still_checked(self):
+        client = FakeClient([])
+        with pytest.raises(ValueError, match="app must be"):
+            ask(client, app="../x", ephemeral=True)
+        assert client.requests == []
+
+    def test_not_ephemeral_by_default(self, orchestra_dir):
+        assert ask(FakeClient([reply("42")])).id is not None
+        assert len(read_log(orchestra_dir, "jewels")) == 1

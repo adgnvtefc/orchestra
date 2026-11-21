@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-21, the gateway, always on through launchd (section 12)
+**Last updated:** 2026-11-21, ephemeral calls: `chat(ephemeral=True)` and `/<app>/ephemeral/v1` record nothing
 
 ---
 
@@ -413,6 +413,9 @@ flowchart LR
 - **The agent loop uses it too:** each step is `chat(app=session.app, session=session.id, ...)`,
   so an agent's calls land in its app's log like any other, and the trace only points at them.
   A session records its `app` in `session.json`, so a resumed session keeps it.
+- **Ephemeral calls record nothing:** `chat(..., ephemeral=True)` still checks the app and
+  metadata and makes the call, but skips `records.save`, so there's no record and `reply.id`
+  is `None`. Opt-in per call; the default is always to record.
 - **How other apps use it:** [docs/for-apps.md](docs/for-apps.md).
 
 ---
@@ -513,6 +516,8 @@ sequenceDiagram
   says why. It never drops an option it can't handle, because the record must be what was sent.
 - **The same record as `chat()`:** the app is the first part of the path; `metadata` in the
   body is kept with the record and never sent to the model.
+- **Ephemeral:** `/<app>/ephemeral/v1/chat/completions` is `chat(..., ephemeral=True)`: no record,
+  no `X-Orchestra-Record` header, and no line in the gateway's own request log.
 
 ---
 
@@ -521,7 +526,7 @@ sequenceDiagram
 What's planned, in rough order. Each becomes a diagram change when it lands.
 
 - **textbot and chaos through the gateway.** (jewels and better-pixels already use `chat()`.)
-- **Ephemeral calls:** no record at all, by choice (`chat(ephemeral=True)`, `/<app>/ephemeral/v1`).
+- **Ephemeral sessions:** a whole agent session that leaves nothing behind (ephemeral calls are done).
 - **Symphonies:** an app's group of sessions, sharing an agent, a folder, and notes.
 - **Reading records:** `orchestra log` to list records, show a session as a tree, and total tokens by app.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.

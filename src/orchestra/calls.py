@@ -8,6 +8,9 @@ Recording lives inside the call, not next to it, so no call can happen unrecorde
 record (format in records.py) holds the full request, so each one is a complete example
 on its own: exactly what the model was sent, and everything it sent back.
 
+The one exception is asked for, never assumed: chat(..., ephemeral=True) leaves no record
+at all (requirement R5). Its reply's id is None.
+
 This module knows nothing about the model server: talking to it, and what its responses
 look like, is the provider's (providers/omlx.py).
 """
@@ -24,7 +27,7 @@ from orchestra.providers import send
 class Reply:
     """What a chat call returns: the model's answer, plus the id of its record."""
 
-    id: str  # the record's id: how the caller refers to this call later
+    id: str | None  # the record's id: how the caller refers to this call later. None if ephemeral (no record)
     content: str | None
     reasoning: str | None  # the model's thinking, when the server splits it out of the content
     tool_calls: list[dict]  # [{"id", "type", "function": {"name", "arguments"}}], or []
@@ -53,13 +56,16 @@ class Reply:
 
 def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float | None = None,
          max_tokens: int | None = None, tools: list[dict] | None = None, metadata: dict | None = None,
-         parent: str | None = None, session: str | None = None) -> Reply:
+         parent: str | None = None, session: str | None = None, ephemeral: bool = False) -> Reply:
     """Send `messages` to `model`, record the call under `app`, and return the reply.
 
     `metadata` is yours: any JSON-storable dict, kept with the record and never read here.
     `parent`/`session` link the record to whatever caused it (records.py).
 
     A failed call is recorded too, with its error, and then raised.
+
+    `ephemeral=True`: nothing is recorded, not even a failure; everything else is the same
+    (the app and metadata are still checked, so a mistake fails the same way either way).
     """
     record = records.start("chat", app=app, metadata=metadata, parent=parent, session=session)
     # Exactly what's sent, and recorded as such. Unset options are left out, so the server's defaults apply.
@@ -78,11 +84,12 @@ def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float |
     except BaseException as error:  # Ctrl-C included: an interrupted call is still a call
         record["seconds"] = _since(started)
         record["error"] = f"{type(error).__name__}: {error}"
-        records.save(record)
+        if not ephemeral:
+            records.save(record)
         raise
 
     reply = Reply(
-        id=record["id"],
+        id=None if ephemeral else record["id"],
         content=answer["content"],
         reasoning=answer["reasoning"],
         tool_calls=answer["tool_calls"],
@@ -101,7 +108,8 @@ def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float |
         "model": reply.model,
     }
     record["usage"] = {**reply.usage, "server": answer["server_usage"]}
-    records.save(record)
+    if not ephemeral:
+        records.save(record)
     return reply
 
 

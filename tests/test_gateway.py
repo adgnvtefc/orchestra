@@ -230,3 +230,39 @@ class TestMakeServer:
             assert server.server_address[0] == "127.0.0.1"
         finally:
             server.server_close()
+
+
+class TestEphemeral:
+    EPHEMERAL = "/textbot/ephemeral/v1/chat/completions"
+
+    def test_answers_and_leaves_no_record(self, serve, orchestra_dir):
+        response = reply("42", reasoning="6*7")
+        url, _ = serve([response])
+        status, headers, body = post(url, path=self.EPHEMERAL, body={**BODY, "metadata": {"contact": "c1"}})
+        assert (status, body) == (200, response.model_dump(exclude_unset=True))
+        assert "X-Orchestra-Record" not in headers
+        assert not orchestra_dir.exists()
+
+    def test_not_even_a_log_line(self, serve, capfd):
+        url, _ = serve([reply("1"), reply("2")])
+        post(url, path=self.EPHEMERAL)
+        post(url)  # an ordinary call, for comparison
+        log = capfd.readouterr().err
+        assert "POST /textbot/v1/chat/completions" in log
+        assert "ephemeral" not in log
+
+    def test_a_failure_is_passed_on_and_not_recorded(self, serve, orchestra_dir):
+        request = httpx2.Request("POST", "http://127.0.0.1:8000/v1/chat/completions")
+        url, _ = serve([openai.APIConnectionError(request=request)])
+        assert post(url, path=self.EPHEMERAL)[0] == 502
+        assert not orchestra_dir.exists()
+
+    def test_still_needs_the_key(self, serve):
+        url, fake = serve()
+        assert post(url, path=self.EPHEMERAL, key="wrong")[0] == 401
+        assert fake.requests == []
+
+    def test_an_app_called_ephemeral_is_just_an_app(self, serve, orchestra_dir):
+        url, _ = serve([reply("42")])
+        assert post(url, path="/ephemeral/v1/chat/completions")[0] == 200
+        assert len(read_log(orchestra_dir, "ephemeral")) == 1

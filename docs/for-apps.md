@@ -49,7 +49,7 @@ reply.reasoning      # the model's thinking, if the server split it out
 reply.tool_calls     # [{"id", "type", "function": {"name", "arguments"}}], or []
 reply.finish_reason  # "stop", "tool_calls", or "length" (cut off: raise max_tokens)
 reply.usage          # {"prompt", "completion", "cached"} tokens
-reply.id             # this call's record id
+reply.id             # this call's record id (None for an ephemeral call: there's no record)
 reply.message        # the reply as an assistant message, to append for the next call
 reply.raw            # the server's whole response, exactly as sent (not recorded; the gateway passes it on)
 ```
@@ -84,6 +84,12 @@ The response is the model server's, unchanged, and its `X-Orchestra-Record` head
 record's id (like `reply.id`). `metadata` is the same as `chat()`'s: kept, never sent on.
 The gateway takes `model`, `messages`, `temperature`, `max_tokens`, `tools`, `metadata`, and
 `stream: false`; anything else is refused with a 400 that says so. Details: the README.
+
+**Calls that shouldn't be kept: ephemeral.** `chat(..., ephemeral=True)`, or the gateway path
+`/<app>/ephemeral/v1`, makes the call and keeps nothing: no record, no log line (the gateway
+leaves it out of its own log too), and `reply.id` is `None`. It's opt-in per call; the default
+is always to record. Use it for what you'd rather not have on disk at all; the cost is that the
+call can't be looked at or trained on later.
 
 ## 4. What `metadata` is for
 

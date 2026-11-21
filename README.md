@@ -242,6 +242,7 @@ reply = chat(
     messages=[{"role": "user", "content": "something cozy for autumn"}],   # required
     temperature=0.4,                               # optional: temperature, max_tokens, tools
     metadata={"job": job_id},                      # optional: any JSON-storable dict, kept as given
+    ephemeral=False,                               # optional: True records nothing at all (reply.id is None)
 )
 reply.content, reply.reasoning, reply.tool_calls, reply.usage, reply.id
 ```
@@ -269,7 +270,7 @@ client = OpenAI(base_url="http://127.0.0.1:8001/textbot/v1", api_key=OMLX_API_KE
 | | |
 |---|---|
 | **Port** | `8001` (`$PORT`), on `127.0.0.1` only: this Mac, not the network |
-| **Endpoints** | `POST /<app>/v1/chat/completions`; `GET /health` → `ok` |
+| **Endpoints** | `POST /<app>/v1/chat/completions`; `POST /<app>/ephemeral/v1/chat/completions` (recorded nowhere, not even in the gateway's log); `GET /health` → `ok` |
 | **Key** | the model server's own (`OMLX_API_KEY`), so it lets in exactly who oMLX would |
 | **Request** | `model`, `messages`, and optionally `temperature`, `max_tokens`, `tools`; `metadata` (kept with the record, not sent to the model); `stream` only `false`. Anything else is refused (400), never silently dropped |
 | **Response** | the model server's, unchanged; the record's id in the `X-Orchestra-Record` header |
