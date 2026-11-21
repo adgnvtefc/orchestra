@@ -108,3 +108,66 @@ class TestSave:
         for thread in threads:
             thread.join()
         assert len(read_log(orchestra_dir, "jewels")) == 160  # every line parses as one whole record
+
+
+def chat_record(app="jewels", time="2026-11-20T10:00:00.000", **fields):
+    """A saved chat record, as chat() would write it (only the fields reading looks at)."""
+    record = {**records.start("chat", app=app), "time": time, "seconds": 2.0,
+              "request": {"model": "m", "messages": []},
+              "response": {"finish_reason": "stop"}, "usage": {"prompt": 10, "completion": 5, "cached": 4}}
+    record["id"] = f"chat_{time[:10]}T{time[11:19].replace(':', '-')}_{record['id'][-6:]}"
+    record.update(fields)
+    records.save(record)
+    return record
+
+
+class TestReading:
+    def test_apps_are_the_folders_with_a_log(self, orchestra_dir):
+        assert records.apps() == []  # no ~/.orchestra at all yet
+        chat_record(app="jewels")
+        chat_record(app="better-pixels")
+        (orchestra_dir / "sessions").mkdir()  # sessions from before apps: no log, not an app
+        assert records.apps() == ["better-pixels", "jewels"]
+
+    def test_read_is_oldest_first_across_days(self):
+        late = chat_record(time="2026-11-21T09:00:00.000")
+        early = chat_record(time="2026-11-20T09:00:00.000")
+        same_day = chat_record(time="2026-11-21T10:00:00.000")
+        assert [r["id"] for r in records.read("jewels")] == [early["id"], late["id"], same_day["id"]]
+
+    def test_a_damaged_line_says_where(self, orchestra_dir):
+        chat_record()
+        log = orchestra_dir / "jewels" / "log" / "2026-11-20.jsonl"
+        log.write_text(log.read_text() + '{"half a rec\n')
+        with pytest.raises(ValueError, match=r"2026-11-20.jsonl:2: not a record"):
+            list(records.read("jewels"))
+
+    def test_find_by_id_in_any_app(self):
+        chat_record(app="jewels")
+        wanted = chat_record(app="better-pixels", time="2026-11-20T11:00:00.000")
+        assert records.find(wanted["id"]) == wanted
+
+    @pytest.mark.parametrize("record_id", ["chat_2026-11-20T10-00-00_aaaaaa", "not-an-id", "chat_2026-11-19T10-00-00_abc"])
+    def test_find_nothing(self, record_id):
+        chat_record()
+        assert records.find(record_id) is None
+
+
+class TestSummarize:
+    def test_totals(self):
+        recs = [
+            chat_record(time="2026-11-20T10:00:00.000"),
+            chat_record(time="2026-11-21T10:00:00.000", response={"finish_reason": "length"}),
+            chat_record(time="2026-11-19T10:00:00.000", error="TimeoutError: x", response=None, usage=None, seconds=600.0),
+            {**records.start("tool", app="jewels"), "time": "2026-11-20T10:00:01.000", "seconds": 0.5},
+        ]
+        assert records.summarize(recs) == {
+            "chats": 3, "tools": 1, "errors": 1, "cut_off": 1,
+            "tokens": {"prompt": 20, "completion": 10, "cached": 8},
+            "seconds": 604.5, "first": "2026-11-19T10:00:00.000", "last": "2026-11-21T10:00:00.000",
+        }
+
+    def test_nothing(self):
+        assert records.summarize([]) == {"chats": 0, "tools": 0, "errors": 0, "cut_off": 0,
+                                         "tokens": {"prompt": 0, "completion": 0, "cached": 0},
+                                         "seconds": 0.0, "first": None, "last": None}

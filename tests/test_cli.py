@@ -423,3 +423,75 @@ class TestGateway:
             cli.main(["gateway"])
         assert exit_info.value.code == 2
         assert message in capsys.readouterr().err
+
+
+class TestLog:
+    @pytest.fixture
+    def logged(self):
+        from tests.test_records import chat_record
+        from orchestra import records
+        made = [chat_record(app="jewels", time="2026-11-20T10:00:00.000"),
+                chat_record(app="jewels", time="2026-11-21T10:00:00.000", error="TimeoutError: slow", response=None, usage=None),
+                chat_record(app="textbot", time="2026-11-21T11:00:00.000", seconds=4000.0,
+                            usage={"prompt": 2_500_000, "completion": 45_678, "cached": 999})]
+        tool = {**records.start("tool", app="jewels"), "time": "2026-11-21T10:00:05.000", "seconds": 0.25, "approval": "human-allow"}
+        records.save(tool)
+        return made + [tool]
+
+    def test_totals_per_app(self, logged, capsys, no_dotenv):
+        cli.main(["log"])
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[0].startswith("jewels ") and "2 calls · 1 tool run · 1 error · 10 tokens in (4 cached), 5 out" in lines[0]
+        assert "2026-11-20 to 2026-11-21" in lines[0]
+        assert lines[1].startswith("textbot ") and "2.5M tokens in (999 cached), 46K out · 1h 6m · 2026-11-21" in lines[1]
+        assert no_dotenv == []  # reading files needs no key
+
+    def test_no_records_yet(self, capsys):
+        cli.main(["log"])
+        assert "no records yet" in capsys.readouterr().out
+
+    def test_an_apps_latest(self, logged, capsys):
+        cli.main(["log", "jewels", "--limit", "2"])
+        out = capsys.readouterr().out.splitlines()
+        assert out[0].startswith("jewels: 2 calls")
+        assert out[2] == f"2026-11-21 10:00:00  {logged[1]['id']}  m  0 in, 0 out  2.0s  ERROR TimeoutError: slow"
+        assert out[3] == f"2026-11-21 10:00:05  {logged[3]['id']}  tool  human-allow  0.2s  ok"
+        assert len(out) == 4  # --limit 2: the totals, a blank line, two records
+
+    def test_limit_zero_is_just_the_totals(self, logged, capsys):
+        cli.main(["log", "textbot", "--limit", "0"])
+        assert len(capsys.readouterr().out.splitlines()) == 2
+
+    def test_a_cut_off_call_and_a_tool_never_asked(self, capsys):
+        from tests.test_records import chat_record
+        from orchestra import records
+        chat_record(response={"finish_reason": "length"})
+        records.save({**records.start("tool", app="jewels"), "time": "2026-11-20T10:00:01.000", "seconds": 0.1, "approval": None})
+        cli.main(["log", "jewels"])
+        out = capsys.readouterr().out
+        assert "1 cut off" in out and out.splitlines()[2].endswith("length")
+        assert "tool  not asked  0.1s  ok" in out
+
+    def test_an_unknown_app(self, logged, capsys):
+        with pytest.raises(SystemExit) as exit_info:
+            cli.main(["log", "jewelz"])
+        assert exit_info.value.code == 2
+        assert "no records for 'jewelz' (apps with records: jewels, textbot)" in capsys.readouterr().err
+
+    def test_show_one_record(self, logged, capsys):
+        import json
+        cli.main(["log", "--show", logged[2]["id"]])
+        assert json.loads(capsys.readouterr().out) == logged[2]
+
+    def test_show_an_unknown_record(self, logged, capsys):
+        with pytest.raises(SystemExit):
+            cli.main(["log", "--show", "chat_2026-11-21T00-00-00_000000"])
+        assert "no record" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("seconds, shown", [(9.84, "9.8s"), (250, "4m 10s"), (41520, "11h 32m")])
+    def test_durations(self, seconds, shown):
+        assert cli._duration(seconds) == shown
+
+    @pytest.mark.parametrize("n, shown", [(999, "999"), (9_999, "9,999"), (45_678, "46K"), (1_234_567, "1.2M")])
+    def test_token_counts(self, n, shown):
+        assert cli._tokens(n) == shown

@@ -8,15 +8,18 @@ Conversation.turn(), and hands it terminal_approver as the way to ask a human.
     orchestra chat                    a conversation, turn by turn
     orchestra chat --resume <id>      continue a saved conversation
     orchestra gateway [--port N]      serve the chat layer over HTTP for other apps (gateway.py)
+    orchestra log [APP] [--show ID]   read the records back: totals per app, an app's latest, one record
 """
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+from orchestra import records
 from orchestra.config import Project, ProjectToolsError
 from orchestra.interfaces import gateway
 from orchestra.orchestrator import Conversation, new_conversation, resume_conversation, session_exists
@@ -77,7 +80,7 @@ def turn_summary(summary: dict) -> str:
 
 
 def _count(n: int, noun: str) -> str:
-    return f"{n} {noun}{'' if n == 1 else 's'}"
+    return f"{n:,} {noun}{'' if n == 1 else 's'}"
 
 
 def chat(conv: Conversation) -> None:
@@ -122,7 +125,7 @@ def main(argv: list[str] | None = None) -> None:
     """CLI entry point (see the module docstring). `argv` defaults to the real command line;
     tests pass their own list."""
     argv = sys.argv[1:] if argv is None else list(argv)
-    if not argv or argv[0] not in ("run", "chat", "gateway", "-h", "--help"):
+    if not argv or argv[0] not in ("run", "chat", "gateway", "log", "-h", "--help"):
         argv = ["run", *argv]  # plain `orchestra "task"` keeps working
 
     # Options for setting up a new session, shared by both commands.
@@ -170,7 +173,14 @@ def main(argv: list[str] | None = None) -> None:
     gateway_cmd = commands.add_parser("gateway", help="serve the chat layer over HTTP, for other apps")
     gateway_cmd.add_argument("--port", type=int, default=int(os.environ.get("PORT", gateway.DEFAULT_PORT)),
                              help=f"port on 127.0.0.1 (default: $PORT, else {gateway.DEFAULT_PORT})")
+    log_cmd = commands.add_parser("log", help="read the records back: totals per app, an app's latest records, or one")
+    log_cmd.add_argument("app", nargs="?", help="an app: its totals and latest records (default: totals for every app)")
+    log_cmd.add_argument("--limit", type=int, default=20, help="how many of the app's latest records to list (default 20)")
+    log_cmd.add_argument("--show", metavar="RECORD_ID", help="print one whole record, from any app")
     args = parser.parse_args(argv)
+    if args.command == "log":  # reads files only: no .env, no model
+        show_log(args, log_cmd)
+        return
     # The terminal's way of supplying the API key: a .env file (here or above). The harness
     # itself only reads environment variables, so programs using it as a library choose their own.
     load_dotenv()
@@ -254,3 +264,77 @@ def serve_gateway(port: int, command: argparse.ArgumentParser) -> None:
         print(file=sys.stderr)
     finally:
         server.server_close()
+
+
+def show_log(args: argparse.Namespace, command: argparse.ArgumentParser) -> None:
+    """`orchestra log`: one line per app; `orchestra log APP`: its totals, then its latest
+    records; `orchestra log --show ID`: one record, whole. Everything to stdout."""
+    if args.show:
+        record = records.find(args.show)
+        if record is None:
+            command.error(f"no record {args.show!r}")
+        print(json.dumps(record, indent=2, ensure_ascii=False))
+        return
+    known = records.apps()
+    if args.app is None:
+        if not known:
+            print(f"no records yet in {records.ORCHESTRA_DIR}")
+        for app in known:
+            print(f"{app:<24} {_totals_line(records.summarize(records.read(app)))}")
+        return
+    if args.app not in known:
+        command.error(f"no records for {args.app!r} (apps with records: {', '.join(known) or 'none'})")
+    every = list(records.read(args.app))
+    print(f"{args.app}: {_totals_line(records.summarize(every))}\n")
+    for record in every[-args.limit:] if args.limit > 0 else []:
+        print(_record_line(record))
+
+
+def _totals_line(totals: dict) -> str:
+    """4,163 calls · 1 error · 6 cut off · 2.3M tokens in (1.1M cached), 96K out · 11h 32m · 2026-11-13 to 2026-11-14"""
+    tokens = totals["tokens"]
+    parts = [_count(totals["chats"], "call")]
+    if totals["tools"]:
+        parts.append(_count(totals["tools"], "tool run"))
+    if totals["errors"]:
+        parts.append(_count(totals["errors"], "error"))
+    if totals["cut_off"]:
+        parts.append(f"{totals['cut_off']:,} cut off")
+    parts.append(f"{_tokens(tokens['prompt'])} tokens in ({_tokens(tokens['cached'])} cached), {_tokens(tokens['completion'])} out")
+    parts.append(_duration(totals["seconds"]))
+    if totals["first"]:
+        first, last = totals["first"][:10], totals["last"][:10]
+        parts.append(first if first == last else f"{first} to {last}")
+    return " · ".join(parts)
+
+
+def _record_line(record: dict) -> str:
+    """One record in a line: when, its id, then what it was and how it went."""
+    when = record["time"][:19].replace("T", " ")
+    if record["kind"] == "chat":
+        usage = record.get("usage") or {}
+        what = f"{record['request']['model']}  {usage.get('prompt', 0):,} in, {usage.get('completion', 0):,} out"
+        how = (record.get("response") or {}).get("finish_reason")
+    else:
+        what = f"tool  {record.get('approval') or 'not asked'}"
+        how = None
+    outcome = f"ERROR {record['error']}" if record["error"] else how or "ok"
+    return f"{when}  {record['id']}  {what}  {_duration(record['seconds'] or 0)}  {outcome}"
+
+
+def _tokens(n: int) -> str:
+    """1234567 -> 1.2M, 45678 -> 46K, 999 -> 999."""
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M"
+    if n >= 10_000:
+        return f"{n / 1000:.0f}K"
+    return f"{n:,}"
+
+
+def _duration(seconds: float) -> str:
+    """41520 -> 11h 32m, 250 -> 4m 10s, 9.8 -> 9.8s."""
+    if seconds >= 3600:
+        return f"{int(seconds // 3600)}h {int(seconds % 3600 // 60)}m"
+    if seconds >= 60:
+        return f"{int(seconds // 60)}m {int(seconds % 60)}s"
+    return f"{seconds:.1f}s"

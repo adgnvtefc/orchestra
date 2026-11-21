@@ -292,6 +292,21 @@ content) to `~/.orchestra/orchestra-gateway/gateway.log`. The script also makes 
 owner-only. After installing, add it to monitor-hub's `SERVICES`:
 `{ port: 8001, name: 'orchestra gateway', path: '/health' }`.
 
+## Reading the records: `orchestra log`
+
+```bash
+uv run orchestra log                       # one line per app: calls, errors, cut off, tokens, model time, days
+uv run orchestra log jewels                # jewels' totals, then its latest 20 records (--limit N)
+uv run orchestra log --show chat_2026-11-21T04-44-46_0be449    # one record, whole (from any app)
+```
+
+```text
+better-pixels            4,163 calls · 1 error · 6 cut off · 891K tokens in (1,618 cached), 801K out · 12h 22m · 2026-11-13 to 2026-11-14
+jewels                   494 calls · 2 cut off · 84K tokens in (14K cached), 120K out · 1h 4m · 2026-10-25 to 2026-11-21
+```
+
+It only reads `~/.orchestra/<app>/log/`; ephemeral calls aren't there to read.
+
 ## Using it from Python, with your own tools
 
 Another project (or a script) can drive the harness directly and add its own tools,

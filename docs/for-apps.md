@@ -133,7 +133,8 @@ Calls are safe from several threads at once.
   may take up to 600 seconds. So a call that keeps timing out fails only after ~30 minutes.
   The record shows the whole call (its `seconds` include any retries), not each attempt.
   Catch errors and fall back (jewels uses the idea as written).
-- **No way to read records back** except opening the files; an `orchestra log` command is planned.
+- **Reading records back** is `orchestra log` (totals per app, an app's latest, one record by id).
+  Nothing more yet: no search, no per-session tree.
 - **Text models only.** Image generation (`image()`) is planned, recorded the same way.
 
 ## Checklist for a new app

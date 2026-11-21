@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-21, ephemeral calls: `chat(ephemeral=True)` and `/<app>/ephemeral/v1` record nothing
+**Last updated:** 2026-11-21, `orchestra log` reads the records back
 
 ---
 
@@ -416,6 +416,9 @@ flowchart LR
 - **Ephemeral calls record nothing:** `chat(..., ephemeral=True)` still checks the app and
   metadata and makes the call, but skips `records.save`, so there's no record and `reply.id`
   is `None`. Opt-in per call; the default is always to record.
+- **Reading them back:** `orchestra log` (totals per app, an app's latest records, one record
+  by id). The reading is in `records.py` too (`apps`, `read`, `find`, `summarize`), so it stays
+  the one module that knows a record's fields; the CLI only prints.
 - **How other apps use it:** [docs/for-apps.md](docs/for-apps.md).
 
 ---
@@ -429,7 +432,7 @@ src/orchestra/
   orchestrator.py               wiring: Conversation, new/resume, no terminal I/O
   agent.py                      the loop
   calls.py                      chat(): one model call for any app, made and recorded
-  records.py                    the record format, the only writer of <app>/log/, and app_dir()
+  records.py                    the record format: writes <app>/log/, reads it back (apps, read, find, summarize), app_dir()
   providers/    omlx.py         the model server: client (cached; 600 s timeout, 2 retries), send (the only code that has a client or knows oMLX's responses)
   tools/        base.py, toolset.py, builtin/{fs,shell}.py
   policy.py  config.py  environment.py  session.py  tracer.py  provenance.py  sandbox.py
@@ -444,6 +447,7 @@ tools never import the machinery around them, and `policy.py` imports nothing at
 flowchart TD
     climod["interfaces/cli.py<br/>terminal interface:<br/>commands, chat loop, y/N prompt"] --> orch
     climod --> gatewaymod["interfaces/gateway.py<br/>chat() over HTTP"]
+    climod -->|orchestra log| records
     gatewaymod --> calls
     gatewaymod --> providers
     gatewaymod --> records
@@ -463,7 +467,7 @@ flowchart TD
     orch --> tools_api["tools/__init__.py<br/>public API"]
     orch --> tracer["tracer.py<br/>JSONL events"]
     agent --> tracer
-    calls["calls.py<br/>chat(), Reply"] --> records["records.py<br/>record format, app folders"]
+    calls["calls.py<br/>chat(), Reply"] --> records["records.py<br/>record format (write + read),<br/>app folders"]
     calls --> providers
     records --> prov
     tracer --> prov["provenance.py<br/>agent hash, git state"]
@@ -528,7 +532,7 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **textbot and chaos through the gateway.** (jewels and better-pixels already use `chat()`.)
 - **Ephemeral sessions:** a whole agent session that leaves nothing behind (ephemeral calls are done).
 - **Symphonies:** an app's group of sessions, sharing an agent, a folder, and notes.
-- **Reading records:** `orchestra log` to list records, show a session as a tree, and total tokens by app.
+- **More ways to read records:** a session as a tree of its records; search.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.
 - **Context management:** compaction when the conversation nears the 32k window.

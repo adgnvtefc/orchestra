@@ -27,12 +27,16 @@ its log, by day:
 
     ~/.orchestra/<app>/log/2026-10-24.jsonl
     ~/.orchestra/<app>/sessions/            (orchestrator.py)
+
+Reading them back is here too (apps, read, find, summarize), so this stays the one module
+that knows what a record's fields are.
 """
 
 import json
 import re
 import secrets
 import threading
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
 
@@ -46,6 +50,8 @@ _RESERVED = {"sessions"}
 
 # App names become folder names, so they're kept to plain ones: no "/", no "..".
 _APP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# "<kind>_<YYYY-MM-DD>T<HH-MM-SS>_<random>": the day in it says which log file holds it.
+_RECORD_ID = re.compile(r"[a-z]+_(\d{4}-\d\d-\d\d)T\d\d-\d\d-\d\d_[0-9a-f]+")
 # One process (jewels' server, say) may save from several threads at once; without this,
 # two long lines could interleave in the file.
 _write_lock = threading.Lock()
@@ -108,3 +114,67 @@ def save(record: dict) -> Path:
         with path.open("a") as file:
             file.write(line)
     return path
+
+
+def apps() -> list[str]:
+    """Every app that has records, sorted: the folders in ~/.orchestra/ with a log/ in them."""
+    if not ORCHESTRA_DIR.is_dir():
+        return []
+    return sorted(folder.name for folder in ORCHESTRA_DIR.iterdir() if (folder / "log").is_dir())
+
+
+def read(app: str) -> Iterator[dict]:
+    """Every record of `app`, oldest first. A line that isn't a record raises ValueError
+    saying where, rather than being skipped: a log viewer shouldn't hide damage."""
+    for path in sorted((app_dir(app) / "log").glob("*.jsonl")):
+        yield from _read_file(path)
+
+
+def find(record_id: str) -> dict | None:
+    """The record with this id, from any app, or None. Only the logs for the day the id
+    names are read."""
+    match = _RECORD_ID.fullmatch(record_id)
+    if not match:
+        return None
+    for app in apps():
+        path = app_dir(app) / "log" / f"{match[1]}.jsonl"
+        if path.is_file():
+            for record in _read_file(path):
+                if record["id"] == record_id:
+                    return record
+    return None
+
+
+def summarize(records: Iterable[dict]) -> dict:
+    """Totals over some records:
+
+        chats, tools          how many of each kind
+        errors                calls and runs that failed
+        cut_off               model calls that ran out of max_tokens (finish_reason "length")
+        tokens                {"prompt", "completion", "cached"}, over the model calls
+        seconds               time spent, over all of them
+        first, last           the earliest and latest start time, or None if there were none
+    """
+    totals = {"chats": 0, "tools": 0, "errors": 0, "cut_off": 0,
+              "tokens": {"prompt": 0, "completion": 0, "cached": 0}, "seconds": 0.0, "first": None, "last": None}
+    for record in records:
+        totals["chats" if record["kind"] == "chat" else "tools"] += 1
+        totals["errors"] += record["error"] is not None
+        totals["seconds"] += record["seconds"] or 0
+        totals["first"] = min(totals["first"] or record["time"], record["time"])
+        totals["last"] = max(totals["last"] or record["time"], record["time"])
+        if record["kind"] == "chat":
+            totals["cut_off"] += (record.get("response") or {}).get("finish_reason") == "length"
+            for key in totals["tokens"]:
+                totals["tokens"][key] += (record.get("usage") or {}).get(key, 0)
+    totals["seconds"] = round(totals["seconds"], 3)
+    return totals
+
+
+def _read_file(path: Path) -> Iterator[dict]:
+    with path.open() as file:
+        for number, line in enumerate(file, 1):
+            try:
+                yield json.loads(line)
+            except ValueError:
+                raise ValueError(f"{path}:{number}: not a record") from None

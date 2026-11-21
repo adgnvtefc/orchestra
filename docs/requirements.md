@@ -122,7 +122,7 @@ Replaces the plan in [state-and-direction.md](state-and-direction.md). One commi
 4. textbot through the gateway (R17).
 5. ✅ Ephemeral `chat()` (R5), and on the gateway (Q6). Ephemeral sessions: with symphonies.
 6. Symphonies, designed around shared notes first (R8), driven by textbot.
-7. `orchestra log`: read records back.
+7. ✅ `orchestra log`: read records back (totals per app, an app's latest records, one record).
 
 Later: chaos through the gateway (R17). Secondary: scratchpads (R10–R12), the sandbox holes.
 
