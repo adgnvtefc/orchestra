@@ -8,6 +8,8 @@ import copy
 import itertools
 import json
 
+from openai.pagination import SyncPage
+from openai.types import Model
 from openai.types.chat import ChatCompletion
 
 from orchestra.policy import Policy, deny_all
@@ -71,11 +73,12 @@ class FakeClient:
     api_key = "test-key"
     base_url = "http://127.0.0.1:8000/v1"
 
-    def __init__(self, replies):
+    def __init__(self, replies, models=("fake-model",)):
         self._replies = iter(replies)
         self.requests: list[dict] = []
         self.chat = self
         self.completions = self
+        self.models = _FakeModels(models)
 
     def create(self, **kwargs) -> ChatCompletion:
         self.requests.append(copy.deepcopy(kwargs))
@@ -86,6 +89,20 @@ class FakeClient:
         if isinstance(item, BaseException):  # script a failure, e.g. the server going away
             raise item
         return item
+
+
+class _FakeModels:
+    """client.models: list() returns the model list as the SDK's real type. An exception
+    given instead of names is raised, as from a server that's gone."""
+
+    def __init__(self, names):
+        self._names = names
+
+    def list(self):
+        if isinstance(self._names, BaseException):
+            raise self._names
+        data = [{"id": name, "object": "model", "created": 0, "owned_by": "fake"} for name in self._names]
+        return SyncPage[Model].model_validate({"object": "list", "data": data})
 
 
 def use_model(monkeypatch, fake: "FakeClient") -> "FakeClient":

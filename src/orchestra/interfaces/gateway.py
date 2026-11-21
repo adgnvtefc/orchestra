@@ -2,6 +2,8 @@
 
     POST /<app>/v1/chat/completions             one model call: chat(app=<app>, ...), recorded under <app>
     POST /<app>/ephemeral/v1/chat/completions   the same, recorded nowhere (R5): not even a log line
+    GET  /<app>/v1/models                       the model server's list of models, passed on (not a call:
+                                                nothing to record); clients like chaos check it first
     GET  /health                                "ok" (for monitor-hub)
 
 An app uses the gateway exactly like the model server, with one change, its base URL:
@@ -23,7 +25,7 @@ from urllib.parse import urlsplit
 
 from orchestra import records
 from orchestra.calls import chat
-from orchestra.providers import MissingAPIKey, accepts_key, error_response, omlx
+from orchestra.providers import MissingAPIKey, accepts_key, error_response, models, omlx
 
 DEFAULT_PORT = 8001  # the model server's port (8000), plus one
 MAX_BODY = 16 * 1024 * 1024  # a long conversation is a few hundred KB; this is far past any real one
@@ -36,7 +38,9 @@ OPTIONS = ("temperature", "max_tokens", "tools")  # passed to the model as given
 # notes, as in chat(metadata=...)), and "stream", but only false (streaming isn't built).
 ACCEPTED = (*REQUIRED, *OPTIONS, "metadata", "stream")
 
-_CHAT_PATH = re.compile(r"/([^/]+)(/ephemeral)?/v1/chat/completions")
+# /<app>[/ephemeral]/v1/<endpoint>: the one place that knows the gateway's URL format
+_PATH = re.compile(r"/([^/]+)(/ephemeral)?/v1/(chat/completions|models)")
+_METHODS = {"chat/completions": "POST", "models": "GET"}
 
 
 class Refused(Exception):
@@ -47,17 +51,18 @@ class Refused(Exception):
         self.status, self.message, self.kind = status, message, kind
 
 
-def app_from_path(path: str) -> tuple[str, bool]:
-    """Who a POST is for, and whether it's ephemeral: /<app>/v1/chat/completions -> (<app>, False),
-    /<app>/ephemeral/v1/chat/completions -> (<app>, True). Refused (404) otherwise."""
-    match = _CHAT_PATH.fullmatch(path.split("?", 1)[0])
-    if not match:
-        raise Refused(404, f"no such endpoint {path!r}: POST /<app>/v1/chat/completions", "not_found")
+def parse_path(method: str, path: str) -> tuple[str, bool, str]:
+    """(app, ephemeral, endpoint) for a request: POST /<app>/v1/chat/completions ->
+    (<app>, False, "chat/completions"), GET /<app>/ephemeral/v1/models -> (<app>, True, "models").
+    Refused (404) for anything else, including the right path with the wrong method."""
+    match = _PATH.fullmatch(path.split("?", 1)[0])
+    if not match or _METHODS[match[3]] != method:
+        raise Refused(404, f"no such endpoint: {method} {path} (try POST /<app>/v1/chat/completions)", "not_found")
     try:
         records.check_app(match[1])
     except ValueError as error:
         raise Refused(404, str(error), "not_found") from None
-    return match[1], match[2] is not None
+    return match[1], match[2] is not None, match[3]
 
 
 def chat_arguments(body: bytes) -> dict:
@@ -91,15 +96,26 @@ class Handler(BaseHTTPRequestHandler):
     ephemeral = False  # set once the path says so: then this request leaves no trace, not even a log line
 
     def do_GET(self):
-        if self.path == "/health":
+        if self.path == "/health":  # no key: monitor-hub only needs to know the gateway is up
             self._send(200, b"ok", "text/plain")
+            return
+        try:
+            self._check_key()
+            _, self.ephemeral, _ = parse_path("GET", self.path)
+            listed = models()
+        except Refused as refused:
+            self._refuse(refused)
+        except MissingAPIKey as error:
+            self._refuse(Refused(500, str(error), "server_error"))
+        except Exception as error:  # the model server didn't answer
+            self._send_error(*error_response(error))
         else:
-            self._refuse(Refused(404, f"no such endpoint {self.path!r}", "not_found"))
+            self._send_json(200, listed)
 
     def do_POST(self):
         try:
             self._check_key()  # first: someone without the key learns nothing, not even which paths exist
-            app, self.ephemeral = app_from_path(self.path)
+            app, self.ephemeral, _ = parse_path("POST", self.path)
             arguments = chat_arguments(self._body())
             reply = chat(app=app, ephemeral=self.ephemeral, **arguments)
         except Refused as refused:

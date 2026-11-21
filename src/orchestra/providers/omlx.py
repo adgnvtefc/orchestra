@@ -132,6 +132,12 @@ def send(request: dict) -> dict:
     }
 
 
+def models() -> dict:
+    """The server's list of models, as JSON exactly as it sent it: {"object": "list", "data": [...]}.
+    (exclude_unset checked against oMLX's wire JSON: identical.)"""
+    return client().models.list().model_dump(exclude_unset=True)
+
+
 def accepts_key(key: str) -> bool:
     """Whether `key` is the model server's own API key.
 

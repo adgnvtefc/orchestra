@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-21, `orchestra log` reads the records back
+**Last updated:** 2026-11-21, the gateway passes on the server's model list (`/<app>/v1/models`)
 
 ---
 
@@ -516,6 +516,8 @@ sequenceDiagram
 
 - **Port 8001** (`$PORT`), on `127.0.0.1` only. `GET /health` answers `ok`, for monitor-hub.
 - **Always on** through launchd (`launchd/install.sh`): started at login, restarted if it stops.
+- **`GET /<app>/v1/models`** passes on the server's model list (not a model call: not recorded), because
+  clients like chaos check it before they start.
 - **Faithful or refused:** the gateway sends exactly what it was asked, or refuses (400) and
   says why. It never drops an option it can't handle, because the record must be what was sent.
 - **The same record as `chat()`:** the app is the first part of the path; `metadata` in the

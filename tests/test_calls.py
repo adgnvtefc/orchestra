@@ -143,3 +143,4 @@ class TestEphemeral:
     def test_not_ephemeral_by_default(self, orchestra_dir):
         assert ask(FakeClient([reply("42")])).id is not None
         assert len(read_log(orchestra_dir, "jewels")) == 1
+

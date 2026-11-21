@@ -53,6 +53,16 @@ def post(url, path=PATH, body=BODY, key=KEY, raw=None):
         return error.code, error.headers, json.load(error)
 
 
+def get(url, path, key=KEY):
+    """GET from the gateway; returns (status, parsed JSON body)."""
+    request = urllib.request.Request(url + path, headers={"Authorization": f"Bearer {key}"} if key else {})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as error:
+        return error.code, json.load(error)
+
+
 class TestHealth:
     def test_ok(self, serve):
         url, _ = serve()
@@ -64,11 +74,10 @@ class TestHealth:
         urllib.request.urlopen(url + "/health", timeout=10)
         assert fake.requests == []
 
-    def test_other_gets_are_not_found(self, serve):
+    @pytest.mark.parametrize("path", ["/textbot/v1/files", "/textbot/v1/chat/completions", "/"])
+    def test_other_gets_are_not_found(self, serve, path):
         url, _ = serve()
-        with pytest.raises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(url + "/textbot/v1/models", timeout=10)
-        assert error.value.code == 404
+        assert get(url, path)[0] == 404
 
 
 class TestChat:
@@ -270,3 +279,50 @@ class TestEphemeral:
         url, _ = serve([reply("42")])
         assert post(url, path="/ephemeral/v1/chat/completions")[0] == 200
         assert len(read_log(orchestra_dir, "ephemeral")) == 1
+
+
+class TestModels:
+    """GET /<app>/v1/models: the model server's list, passed on. Not a model call, so not recorded."""
+
+    def test_the_servers_list_unchanged(self, serve, orchestra_dir):
+        url, fake = serve()
+        status, body = get(url, "/textbot/v1/models")
+        assert (status, body) == (200, fake.models.list().model_dump(exclude_unset=True))
+        assert [m["id"] for m in body["data"]] == ["fake-model"]
+        assert not orchestra_dir.exists()
+
+    def test_an_openai_client_can_list_them(self, serve):
+        # what chaos does before every night: client.models.list()
+        url, _ = serve()
+        client = openai.OpenAI(base_url=url + "/chaos/v1", api_key=KEY, max_retries=0)
+        assert [m.id for m in client.models.list().data] == ["fake-model"]
+
+    def test_on_the_ephemeral_path_too_and_unlogged(self, serve, capfd):
+        url, _ = serve()
+        assert get(url, "/textbot/ephemeral/v1/models")[0] == 200
+        assert "models" not in capfd.readouterr().err
+
+    def test_needs_the_key(self, serve):
+        url, _ = serve()
+        assert get(url, "/textbot/v1/models", key=None)[0] == 401
+        assert get(url, "/textbot/v1/models", key="wrong")[0] == 401
+
+    def test_post_is_not_found(self, serve):
+        url, _ = serve()
+        assert post(url, path="/textbot/v1/models")[0] == 404
+
+    def test_an_unreachable_server_is_a_bad_gateway(self, monkeypatch, serve):
+        request = httpx2.Request("GET", "http://127.0.0.1:8000/v1/models")
+        url, fake = serve()
+        fake.models._names = openai.APIConnectionError(request=request)
+        status, body = get(url, "/textbot/v1/models")
+        assert (status, body["error"]["type"]) == (502, "connection_error")
+
+    def test_the_gateways_own_key_missing(self, serve, monkeypatch):
+        url, _ = serve()
+
+        def missing(key):
+            raise gateway.MissingAPIKey("OMLX_API_KEY is not set")
+
+        monkeypatch.setattr(gateway, "accepts_key", missing)
+        assert get(url, "/textbot/v1/models")[0] == 500

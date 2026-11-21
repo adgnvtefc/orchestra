@@ -129,6 +129,15 @@ class TestSend:
 
 
 
+class TestModels:
+    def test_the_servers_list_as_sent(self):
+        client = FakeClient([], models=("a", "b"))
+        omlx.client = lambda: client  # the autouse no_model_client fixture puts the real one back afterwards
+        listed = omlx.models()
+        assert listed == client.models.list().model_dump(exclude_unset=True)
+        assert (listed["object"], [m["id"] for m in listed["data"]]) == ("list", ["a", "b"])
+
+
 class TestAcceptsKey:
     def test_only_the_servers_own_key(self, env):
         env.setenv("OMLX_API_KEY", "test-key")
@@ -166,3 +175,4 @@ class TestErrorResponse:
 
     def test_anything_else(self):
         assert omlx.error_response(RuntimeError("boom")) == (500, {"message": "RuntimeError: boom", "type": "server_error"})
+
