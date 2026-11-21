@@ -70,6 +70,21 @@ answer = conv.turn(idea).answer
 conv.session.id      # the session; every model call it makes is recorded with this id
 ```
 
+**From any language, with no orchestra code: the gateway.** Point the app's OpenAI-style
+client (or plain HTTP) at `http://127.0.0.1:8001/<app>/v1` instead of the model server, with
+the same API key. Each call is recorded under `<app>` exactly as `chat()` would record it.
+For textbot that's only its `OMLX_BASE_URL` setting: `http://127.0.0.1:8001/textbot/v1`.
+
+```bash
+curl http://127.0.0.1:8001/textbot/v1/chat/completions -H "Authorization: Bearer $OMLX_API_KEY" \
+  -d '{"model": "Qwen3.8-27B-MLX-8bit", "messages": [{"role": "user", "content": "hi"}], "metadata": {"contact": "c1"}}'
+```
+
+The response is the model server's, unchanged, and its `X-Orchestra-Record` header is the
+record's id (like `reply.id`). `metadata` is the same as `chat()`'s: kept, never sent on.
+The gateway takes `model`, `messages`, `temperature`, `max_tokens`, `tools`, `metadata`, and
+`stream: false`; anything else is refused with a 400 that says so. Details: the README.
+
 ## 4. What `metadata` is for
 
 Anything about the call that only your app knows and you'd want later: the job or
@@ -119,6 +134,8 @@ Calls are safe from several threads at once.
 
 1. Add the dependency (section 1) and load `OMLX_API_KEY` into the environment.
 2. Choose its `app` name.
-3. Use `chat()` for single calls, `new_conversation()` for agents; pass `metadata` with your ids.
+3. Use `chat()` (or the gateway, from any language) for single calls, `new_conversation()` for
+   agents; pass `metadata` with your ids.
 4. Log `reply.id` (or `conv.session.id`) next to your own records of the same work.
-5. When this guide changes the API, check the apps that use it (today: jewels).
+5. When this guide changes the API, check the apps that use it (today: jewels and better-pixels
+   through `chat()`).

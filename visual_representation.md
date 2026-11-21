@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-21, `Reply.raw` carries the server's whole response, for the gateway to pass on
+**Last updated:** 2026-11-21, the gateway: `chat()` over HTTP for any app (section 12)
 
 ---
 
@@ -422,6 +422,7 @@ flowchart LR
 ```text
 src/orchestra/
   interfaces/   cli.py          where a human talks to the harness (terminal now; a web UI later)
+                gateway.py      where another app talks to it: chat() over HTTP (orchestra gateway)
   orchestrator.py               wiring: Conversation, new/resume, no terminal I/O
   agent.py                      the loop
   calls.py                      chat(): one model call for any app, made and recorded
@@ -431,16 +432,21 @@ src/orchestra/
   policy.py  config.py  environment.py  session.py  tracer.py  provenance.py  sandbox.py
 ```
 
-Arrows mean "imports". They only point one way: nothing imports an interface,
+Arrows mean "imports". They only point one way: nothing imports an interface (except the CLI,
+which starts the gateway),
 nothing but the interface imports the orchestrator,
 tools never import the machinery around them, and `policy.py` imports nothing at runtime.
 
 ```mermaid
 flowchart TD
     climod["interfaces/cli.py<br/>terminal interface:<br/>commands, chat loop, y/N prompt"] --> orch
+    climod --> gatewaymod["interfaces/gateway.py<br/>chat() over HTTP"]
+    gatewaymod --> calls
+    gatewaymod --> providers
+    gatewaymod --> records
     orch["orchestrator.py<br/>control plane: Conversation,<br/>no terminal I/O"] --> agent["agent.py<br/>the loop"]
     orch --> loader["config.py<br/>Project (root + its tools); reads + resolves<br/>agents/ and environments/ into a RunConfig"]
-    orch --> providers["providers/omlx.py<br/>client (cached; key check), send"]
+    orch --> providers["providers/omlx.py<br/>client (cached; key check), send,<br/>accepts_key, error_response"]
     base --> sandboxmod["sandbox.py<br/>Seatbelt: confine bash"]
     agent --> calls
     loader --> envmod
@@ -469,11 +475,53 @@ flowchart TD
 
 ---
 
+## 12. The gateway: `chat()` over HTTP, for any app
+
+Any app, in any language, can have its calls recorded by changing one setting: its base URL.
+The gateway is a second interface, beside the CLI. It does nothing itself: `chat()` makes
+and records the call, and the provider (the only code that knows the server) checks the key
+and turns a failure into an HTTP error.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as an app (textbot, curl, any OpenAI client)
+    participant G as interfaces/gateway.py
+    participant P as providers/omlx.py
+    participant C as calls.chat()
+    participant R as records
+    participant M as oMLX :8000
+
+    App->>G: POST /textbot/v1/chat/completions<br/>Authorization: Bearer key, OpenAI JSON body
+    G->>P: accepts_key(key)?
+    alt not the model server's key
+        G-->>App: 401, nothing recorded
+    end
+    G->>G: app from the path, check the body<br/>(unsupported option or stream: 400, nothing recorded)
+    G->>C: chat(app="textbot", model, messages, options, metadata)
+    C->>M: the request, exactly as sent
+    M-->>C: response
+    C->>R: record: request, response (reasoning too), usage, metadata
+    C-->>G: Reply (raw = the server's response, unchanged)
+    G-->>App: 200, the server's JSON + X-Orchestra-Record header
+    Note over C,G: a failed call is recorded with its error, then<br/>passed on: the server's own status, 502 unreachable, 504 timeout
+```
+
+- **Port 8001** (`$PORT`), on `127.0.0.1` only. `GET /health` answers `ok`, for monitor-hub.
+- **Faithful or refused:** the gateway sends exactly what it was asked, or refuses (400) and
+  says why. It never drops an option it can't handle, because the record must be what was sent.
+- **The same record as `chat()`:** the app is the first part of the path; `metadata` in the
+  body is kept with the record and never sent to the model.
+
+---
+
 ## Not built yet
 
 What's planned, in rough order. Each becomes a diagram change when it lands.
 
-- **jewels on `chat()`,** with its job id in `metadata`; then chaos, once `chat()` has retries and timeouts.
+- **The gateway, always on** (launchd), then **textbot and chaos through it**. (jewels and better-pixels already use `chat()`.)
+- **Ephemeral calls:** no record at all, by choice (`chat(ephemeral=True)`, `/<app>/ephemeral/v1`).
+- **Symphonies:** an app's group of sessions, sharing an agent, a folder, and notes.
 - **Reading records:** `orchestra log` to list records, show a session as a tree, and total tokens by app.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.

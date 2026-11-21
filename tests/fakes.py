@@ -66,6 +66,11 @@ class FakeClient:
     would show the final conversation instead of what was actually sent at that step.
     """
 
+    # What a real client also has, for code that asks (the gateway checks keys against
+    # api_key, and makes sure base_url isn't itself).
+    api_key = "test-key"
+    base_url = "http://127.0.0.1:8000/v1"
+
     def __init__(self, replies):
         self._replies = iter(replies)
         self.requests: list[dict] = []

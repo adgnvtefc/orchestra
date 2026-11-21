@@ -1,0 +1,232 @@
+"""interfaces/gateway.py: the chat layer over HTTP. Each test runs a real gateway on a free
+port against a scripted model (no model server), and talks to it over HTTP."""
+
+import http.client
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import httpx2
+import openai
+import pytest
+
+from orchestra.interfaces import gateway
+from tests.fakes import FakeClient, call, reply, use_model
+from tests.test_records import read_log
+
+KEY = FakeClient.api_key
+MESSAGES = [{"role": "user", "content": "6 times 7?"}]
+BODY = {"model": "m", "messages": MESSAGES}
+PATH = "/textbot/v1/chat/completions"
+
+
+@pytest.fixture
+def serve(monkeypatch):
+    """serve(replies) starts a gateway whose model answers with `replies`; returns (base URL, the fake)."""
+    servers = []
+
+    def start(replies=()):
+        fake = use_model(monkeypatch, FakeClient(replies))
+        server = gateway.make_server(port=0)  # 0: any free port
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()  # quick shutdown
+        servers.append(server)
+        return f"http://127.0.0.1:{server.server_address[1]}", fake
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def post(url, path=PATH, body=BODY, key=KEY, raw=None):
+    """POST to the gateway; returns (status, headers, parsed JSON body)."""
+    data = raw if raw is not None else json.dumps(body).encode()
+    headers = {"Content-Type": "application/json"}
+    if key is not None:
+        headers["Authorization"] = f"Bearer {key}"
+    request = urllib.request.Request(url + path, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, response.headers, json.load(response)
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers, json.load(error)
+
+
+class TestHealth:
+    def test_ok(self, serve):
+        url, _ = serve()
+        with urllib.request.urlopen(url + "/health", timeout=10) as response:
+            assert (response.status, response.read()) == (200, b"ok")
+
+    def test_needs_no_key_and_calls_no_model(self, serve):
+        url, fake = serve()
+        urllib.request.urlopen(url + "/health", timeout=10)
+        assert fake.requests == []
+
+    def test_other_gets_are_not_found(self, serve):
+        url, _ = serve()
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url + "/textbot/v1/models", timeout=10)
+        assert error.value.code == 404
+
+
+class TestChat:
+    def test_answers_with_the_servers_response_unchanged(self, serve):
+        response = reply("42", reasoning="6*7 is 42",
+                         usage={"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11})
+        url, _ = serve([response])
+        status, _, body = post(url)
+        assert status == 200
+        assert body == response.model_dump(exclude_unset=True)  # reasoning_content and all
+
+    def test_recorded_under_the_app_in_the_path(self, serve, orchestra_dir):
+        url, _ = serve([reply("42")])
+        _, headers, _ = post(url)
+        (record,) = read_log(orchestra_dir, "textbot")
+        assert record["request"] == BODY
+        assert record["response"]["content"] == "42"
+        assert headers["X-Orchestra-Record"] == record["id"]  # how the app links its own logs to it
+
+    def test_sends_the_options_as_given(self, serve):
+        tools = [{"type": "function", "function": {"name": "bash"}}]
+        url, fake = serve([reply(tool_calls=[call("bash", {"command": "ls"})])])
+        post(url, body={**BODY, "temperature": 0.2, "max_tokens": 64, "tools": tools, "stream": False})
+        assert fake.requests == [{**BODY, "temperature": 0.2, "max_tokens": 64, "tools": tools}]
+
+    def test_metadata_is_recorded_not_sent(self, serve, orchestra_dir):
+        url, fake = serve([reply("42")])
+        post(url, body={**BODY, "metadata": {"contact": "c1"}})
+        assert "metadata" not in fake.requests[0]
+        assert read_log(orchestra_dir, "textbot")[0]["metadata"] == {"contact": "c1"}
+
+    def test_an_openai_client_works_with_only_a_base_url(self, serve):
+        url, _ = serve([reply("42", reasoning="thinking")])
+        client = openai.OpenAI(base_url=url + "/textbot/v1", api_key=KEY, max_retries=0)
+        answer = client.chat.completions.create(model="m", messages=MESSAGES)
+        assert answer.choices[0].message.content == "42"
+        assert answer.choices[0].message.reasoning_content == "thinking"
+
+    def test_calls_from_several_threads_at_once(self, serve, orchestra_dir):
+        url, _ = serve([reply(str(n)) for n in range(8)])
+        threads = [threading.Thread(target=post, args=(url,)) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert sorted(r["response"]["content"] for r in read_log(orchestra_dir, "textbot")) == [str(n) for n in range(8)]
+
+
+class TestRefused:
+    """Refused before any model call: the model isn't called and nothing is recorded."""
+
+    @pytest.mark.parametrize("key", [None, "", "wrong-key", "test-key-and-more"])
+    def test_without_the_servers_key(self, serve, orchestra_dir, key):
+        url, fake = serve()
+        status, _, body = post(url, key=key)
+        assert (status, body["error"]["type"]) == (401, "authentication_error")
+        assert fake.requests == [] and not orchestra_dir.exists()
+
+    def test_another_auth_scheme(self, serve):
+        url, _ = serve()
+        request = urllib.request.Request(url + PATH, data=b"{}", method="POST", headers={"Authorization": f"Basic {KEY}"})
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=10)
+        assert error.value.code == 401
+
+    @pytest.mark.parametrize("path", ["/v1/chat/completions", "/textbot/v1/completions", "/textbot/chat/completions",
+                                      "/a/b/v1/chat/completions", "/sessions/v1/chat/completions"])
+    def test_not_an_app_path(self, serve, orchestra_dir, path):
+        url, fake = serve()
+        status, _, body = post(url, path=path)
+        assert (status, body["error"]["type"]) == (404, "not_found")
+        assert fake.requests == [] and not orchestra_dir.exists()
+
+    def test_a_query_string_is_ignored(self, serve):
+        url, _ = serve([reply("42")])
+        assert post(url, path=PATH + "?x=1")[0] == 200
+
+    @pytest.mark.parametrize("raw, message", [
+        (b"{not json", "isn't valid JSON"),
+        (b"[1, 2]", "must be a JSON object"),
+        (json.dumps({**BODY, "top_p": 0.9, "n": 2}).encode(), "unsupported: n, top_p"),
+        (json.dumps({**BODY, "stream": True}).encode(), "streaming isn't supported"),
+        (json.dumps({"model": "m"}).encode(), "missing: messages"),
+        (json.dumps({"model": 7, "messages": MESSAGES}).encode(), "model must be a string"),
+        (json.dumps({"model": "m", "messages": "hi"}).encode(), "messages a list"),
+        (json.dumps({**BODY, "metadata": ["x"]}).encode(), "metadata must be an object"),
+    ])
+    def test_not_a_request_the_gateway_can_make_faithfully(self, serve, orchestra_dir, raw, message):
+        url, fake = serve()
+        status, _, body = post(url, raw=raw)
+        assert status == 400 and message in body["error"]["message"]
+        assert fake.requests == [] and not orchestra_dir.exists()
+
+    def test_the_unsupported_message_lists_what_is_accepted(self, serve):
+        url, _ = serve()
+        _, _, body = post(url, body={**BODY, "top_p": 1})
+        assert "accepts model, messages, temperature, max_tokens, tools, metadata, stream" in body["error"]["message"]
+
+    def test_no_content_length(self, serve):
+        url, _ = serve()
+        connection = http.client.HTTPConnection(url.removeprefix("http://"), timeout=10)
+        connection.putrequest("POST", PATH)
+        connection.putheader("Authorization", f"Bearer {KEY}")
+        connection.endheaders()
+        assert connection.getresponse().status == 411
+
+    def test_too_large(self, serve, monkeypatch):
+        monkeypatch.setattr(gateway, "MAX_BODY", 10)
+        url, _ = serve()
+        assert post(url)[0] == 413
+
+    def test_the_gateways_own_key_missing(self, serve, monkeypatch):
+        url, _ = serve()
+
+        def missing(key):
+            raise gateway.MissingAPIKey("OMLX_API_KEY is not set")
+
+        monkeypatch.setattr(gateway, "accepts_key", missing)
+        status, _, body = post(url)
+        assert (status, body["error"]["message"]) == (500, "OMLX_API_KEY is not set")
+
+
+class TestModelServerFails:
+    """The call was made and failed: chat() recorded it; the caller gets the server's error."""
+
+    def test_the_servers_refusal_is_passed_on(self, serve, orchestra_dir):
+        request = httpx2.Request("POST", "http://127.0.0.1:8000/v1/chat/completions")
+        error = openai.BadRequestError("bad", response=httpx2.Response(400, request=request),
+                                       body={"message": "model not loaded", "type": "invalid_request_error"})
+        url, _ = serve([error])
+        status, _, body = post(url)
+        assert (status, body) == (400, {"error": {"message": "model not loaded", "type": "invalid_request_error"}})
+        assert read_log(orchestra_dir, "textbot")[0]["error"].startswith("BadRequestError")
+
+    def test_an_unreachable_server_is_a_bad_gateway(self, serve, orchestra_dir):
+        request = httpx2.Request("POST", "http://127.0.0.1:8000/v1/chat/completions")
+        url, _ = serve([openai.APIConnectionError(request=request)])
+        assert post(url)[0] == 502
+        assert read_log(orchestra_dir, "textbot")[0]["error"].startswith("APIConnectionError")
+
+
+class TestMakeServer:
+    def test_a_missing_key_fails_before_listening(self, monkeypatch):
+        monkeypatch.delenv("OMLX_API_KEY", raising=False)
+        with pytest.raises(gateway.MissingAPIKey):
+            gateway.make_server(port=0)
+
+    @pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
+    def test_refuses_a_model_server_url_that_is_itself(self, monkeypatch, host):
+        fake = use_model(monkeypatch, FakeClient([]))
+        fake.base_url = f"http://{host}:8123/v1"
+        with pytest.raises(ValueError, match="is the gateway's own port"):
+            gateway.make_server(port=8123)
+
+    def test_listens_only_on_this_mac(self, monkeypatch):
+        use_model(monkeypatch, FakeClient([]))
+        server = gateway.make_server(port=0)
+        try:
+            assert server.server_address[0] == "127.0.0.1"
+        finally:
+            server.server_close()

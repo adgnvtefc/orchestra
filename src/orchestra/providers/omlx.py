@@ -10,9 +10,10 @@ functions returning the same dict.)
 """
 
 import functools
+import hmac
 import os
 
-from openai import OpenAI
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 
 # How long one attempt may take. Local models can be slow (model load + long prefill +
 # thinking); the slowest recorded call so far took 83 s.
@@ -129,3 +130,33 @@ def send(request: dict) -> dict:
         # JSON: identical), not the SDK's defaults for fields it didn't
         "raw": response.model_dump(exclude_unset=True),
     }
+
+
+def accepts_key(key: str) -> bool:
+    """Whether `key` is the model server's own API key.
+
+    For a gateway in front of the server: it asks callers for exactly what the server
+    would, so it never lets in anyone the server wouldn't. Compared in constant time
+    (hmac.compare_digest), so how long the check takes says nothing about the key.
+    Raises MissingAPIKey if the server's key isn't set.
+    """
+    return hmac.compare_digest(key.encode(), client().api_key.encode())
+
+
+def error_response(error: BaseException) -> tuple[int, dict]:
+    """A failed send() as (HTTP status, error object: {"message", "type", ...}), for passing on
+    to a caller. (Wrapping it in a response body is the caller's job.)
+
+    The server's own refusals (400, 401, 404, 500...) keep their status and the server's
+    error object; a timeout is 504 and an unreachable server 502, the usual statuses for a
+    gateway whose upstream failed; anything else is 500.
+    """
+    if isinstance(error, APIStatusError):
+        if isinstance(error.body, dict):
+            return error.status_code, error.body
+        return error.status_code, {"message": str(error), "type": "server_error"}
+    if isinstance(error, APITimeoutError):  # before APIConnectionError: it's a subclass
+        return 504, {"message": "the model server timed out", "type": "timeout"}
+    if isinstance(error, APIConnectionError):
+        return 502, {"message": "the model server can't be reached", "type": "connection_error"}
+    return 500, {"message": f"{type(error).__name__}: {error}", "type": "server_error"}

@@ -2,6 +2,8 @@
 every call uses, and send() makes one call and translates the answer into plain dicts
 (calls.chat() records it)."""
 
+import httpx2
+import openai
 import pytest
 
 from orchestra.providers import MissingAPIKey, omlx
@@ -125,3 +127,42 @@ class TestSend:
         with pytest.raises(ConnectionError):
             self.send(FakeClient([ConnectionError("gone")]))
 
+
+
+class TestAcceptsKey:
+    def test_only_the_servers_own_key(self, env):
+        env.setenv("OMLX_API_KEY", "test-key")
+        assert omlx.accepts_key("test-key")
+        assert not omlx.accepts_key("test-ke") and not omlx.accepts_key("") and not omlx.accepts_key("test-key ")
+
+    def test_no_servers_key_is_missing_not_false(self, env):
+        # a gateway with no key of its own is misconfigured; it must not look like a bad caller
+        with pytest.raises(MissingAPIKey):
+            omlx.accepts_key("anything")
+
+
+class TestErrorResponse:
+    REQUEST = httpx2.Request("POST", "http://127.0.0.1:8000/v1/chat/completions")
+
+    def status_error(self, status, body):
+        response = httpx2.Response(status, request=self.REQUEST)
+        return openai.APIStatusError("server said no", response=response, body=body)
+
+    def test_the_servers_status_and_error_object(self):
+        error = self.status_error(404, {"message": "no such model", "type": "invalid_request_error"})
+        assert omlx.error_response(error) == (404, {"message": "no such model", "type": "invalid_request_error"})
+
+    def test_a_status_error_without_an_object(self):
+        assert omlx.error_response(self.status_error(500, "Internal Server Error")) == (
+            500, {"message": "server said no", "type": "server_error"})
+
+    def test_timeout_is_gateway_timeout(self):
+        status, body = omlx.error_response(openai.APITimeoutError(request=self.REQUEST))
+        assert (status, body["type"]) == (504, "timeout")
+
+    def test_unreachable_is_bad_gateway(self):
+        status, body = omlx.error_response(openai.APIConnectionError(request=self.REQUEST))
+        assert (status, body["type"]) == (502, "connection_error")
+
+    def test_anything_else(self):
+        assert omlx.error_response(RuntimeError("boom")) == (500, {"message": "RuntimeError: boom", "type": "server_error"})

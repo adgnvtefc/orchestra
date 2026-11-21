@@ -65,3 +65,27 @@ def test_chat_records_a_real_call(orchestra_dir):
     (record,) = read_log(orchestra_dir, "orchestra-test")
     assert record["response"]["content"] == result.content
     assert record["usage"]["completion"] > 0
+
+
+def test_gateway_records_a_real_call(orchestra_dir):
+    import threading
+    import openai
+    from orchestra.config import load_agent_config
+    from orchestra.interfaces import gateway
+    from tests.test_records import read_log
+
+    server = gateway.make_server(port=0)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    try:
+        client = openai.OpenAI(base_url=f"http://127.0.0.1:{server.server_address[1]}/orchestra-test/v1",
+                               api_key=os.environ["OMLX_API_KEY"], max_retries=0)
+        answer = client.chat.completions.with_raw_response.create(
+            model=load_agent_config("agents/base.md")["model"],
+            messages=[{"role": "user", "content": "What is 6 times 7? Just the number."}])
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert "42" in answer.parse().choices[0].message.content
+    (record,) = read_log(orchestra_dir, "orchestra-test")
+    assert answer.headers["X-Orchestra-Record"] == record["id"]
+    assert record["response"]["reasoning"]  # oMLX's reasoning, passed through and recorded

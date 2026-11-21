@@ -252,6 +252,33 @@ orchestra code ran. A failed call is recorded with its error, then raised. The r
 format is described in `src/orchestra/records.py`. Agents' calls are recorded the same way,
 under the app passed to `new_conversation`. The full guide for apps: [docs/for-apps.md](docs/for-apps.md).
 
+## The gateway: recorded calls from any app, in any language
+
+`orchestra gateway` serves the same `chat()` over HTTP, in the model server's own format
+(OpenAI chat completions). An app points its base URL at it, with its name in the path,
+and every call it makes is recorded under that name, with no orchestra code in the app:
+
+```bash
+uv run orchestra gateway                 # http://127.0.0.1:8001 (or $PORT, or --port N)
+```
+
+```python
+client = OpenAI(base_url="http://127.0.0.1:8001/textbot/v1", api_key=OMLX_API_KEY)   # any OpenAI client
+```
+
+| | |
+|---|---|
+| **Port** | `8001` (`$PORT`), on `127.0.0.1` only: this Mac, not the network |
+| **Endpoints** | `POST /<app>/v1/chat/completions`; `GET /health` → `ok` |
+| **Key** | the model server's own (`OMLX_API_KEY`), so it lets in exactly who oMLX would |
+| **Request** | `model`, `messages`, and optionally `temperature`, `max_tokens`, `tools`; `metadata` (kept with the record, not sent to the model); `stream` only `false`. Anything else is refused (400), never silently dropped |
+| **Response** | the model server's, unchanged; the record's id in the `X-Orchestra-Record` header |
+| **Errors** | the server's own (same status); 502 if it can't be reached, 504 if it timed out |
+| **Data** | none of its own: calls are records in `~/.orchestra/<app>/log/`, like `chat()`'s |
+
+Set the gateway's URL only in the apps that should use it, never in orchestra's own `.env`
+(which some apps also read): the gateway would then be forwarding to itself, so it refuses to start.
+
 ## Using it from Python, with your own tools
 
 Another project (or a script) can drive the harness directly and add its own tools,

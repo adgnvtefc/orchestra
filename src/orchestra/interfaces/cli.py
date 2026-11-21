@@ -7,15 +7,18 @@ Conversation.turn(), and hands it terminal_approver as the way to ask a human.
     orchestra "task"                  one task, as a new one-turn session (same as `orchestra run "task"`)
     orchestra chat                    a conversation, turn by turn
     orchestra chat --resume <id>      continue a saved conversation
+    orchestra gateway [--port N]      serve the chat layer over HTTP for other apps (gateway.py)
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 from orchestra.config import Project, ProjectToolsError
+from orchestra.interfaces import gateway
 from orchestra.orchestrator import Conversation, new_conversation, resume_conversation, session_exists
 from orchestra.policy import NobodyToAsk, approve_all, asks_human, deny_all, require_sandbox_for_auto_approval
 from orchestra.providers import MissingAPIKey
@@ -119,7 +122,7 @@ def main(argv: list[str] | None = None) -> None:
     """CLI entry point (see the module docstring). `argv` defaults to the real command line;
     tests pass their own list."""
     argv = sys.argv[1:] if argv is None else list(argv)
-    if not argv or argv[0] not in ("run", "chat", "-h", "--help"):
+    if not argv or argv[0] not in ("run", "chat", "gateway", "-h", "--help"):
         argv = ["run", *argv]  # plain `orchestra "task"` keeps working
 
     # Options for setting up a new session, shared by both commands.
@@ -164,10 +167,17 @@ def main(argv: list[str] | None = None) -> None:
     run_cmd.add_argument("task", nargs="+", help="what the agent should do")
     chat_cmd = commands.add_parser("chat", parents=[new_session], help="talk to an agent, turn by turn")
     chat_cmd.add_argument("--resume", metavar="SESSION_ID", help="continue a saved session")
+    gateway_cmd = commands.add_parser("gateway", help="serve the chat layer over HTTP, for other apps")
+    gateway_cmd.add_argument("--port", type=int, default=int(os.environ.get("PORT", gateway.DEFAULT_PORT)),
+                             help=f"port on 127.0.0.1 (default: $PORT, else {gateway.DEFAULT_PORT})")
     args = parser.parse_args(argv)
     # The terminal's way of supplying the API key: a .env file (here or above). The harness
     # itself only reads environment variables, so programs using it as a library choose their own.
     load_dotenv()
+
+    if args.command == "gateway":
+        serve_gateway(args.port, gateway_cmd)
+        return
 
     # The terminal decides how to ask a human; the orchestrator just uses whatever it's given.
     approver = deny_all if args.unattended else approve_all if args.yes else terminal_approver
@@ -226,3 +236,21 @@ def main(argv: list[str] | None = None) -> None:
         print(result.answer)
         return
     chat(conv)
+
+
+def serve_gateway(port: int, command: argparse.ArgumentParser) -> None:
+    """Run the gateway until Ctrl-C (or launchd stops it). Its request log goes to stderr."""
+    try:
+        server = gateway.make_server(port)
+    except (MissingAPIKey, ValueError) as e:  # ValueError: the model server's URL is the gateway itself
+        command.error(str(e))
+    except OSError as e:  # the port is taken: often another copy of the gateway
+        command.error(f"can't listen on 127.0.0.1:{port}: {e.strerror}")
+    print(f"orchestra gateway on http://127.0.0.1:{port}  (an app's base URL: http://127.0.0.1:{port}/<app>/v1)",
+          file=sys.stderr, flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print(file=sys.stderr)
+    finally:
+        server.server_close()

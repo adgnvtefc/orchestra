@@ -375,3 +375,51 @@ class TestProjectTools:
             cli.main(["hi"])
         assert exit_info.value.code == 2
         assert "must define TOOLS" in capsys.readouterr().err
+
+
+class TestGateway:
+    class FakeServer:
+        """Stands in for the gateway's HTTP server: serve_forever ends as Ctrl-C would."""
+
+        def __init__(self, port):
+            self.port, self.closed = port, False
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            self.closed = True
+
+    @pytest.fixture
+    def servers(self, monkeypatch):
+        made = []
+        monkeypatch.setattr(cli.gateway, "make_server", lambda port: made.append(self.FakeServer(port)) or made[-1])
+        return made
+
+    def test_serves_until_ctrl_c_then_closes(self, servers, capsys, no_dotenv):
+        cli.main(["gateway"])
+        (server,) = servers
+        assert (server.port, server.closed) == (8001, True)
+        assert "orchestra gateway on http://127.0.0.1:8001" in capsys.readouterr().err
+        assert len(no_dotenv) == 1  # the key comes from .env, as for every command
+
+    def test_port_from_the_environment_or_the_flag(self, servers, monkeypatch):
+        monkeypatch.setenv("PORT", "8123")  # what launchd sets
+        cli.main(["gateway"])
+        cli.main(["gateway", "--port", "9001"])
+        assert [s.port for s in servers] == [8123, 9001]
+
+    @pytest.mark.parametrize("problem, message", [
+        (cli.MissingAPIKey("OMLX_API_KEY is not set"), "OMLX_API_KEY is not set"),
+        (ValueError("the model server's URL is the gateway's own port"), "the gateway's own port"),
+        (OSError(48, "Address already in use"), "can't listen on 127.0.0.1:8001: Address already in use"),
+    ])
+    def test_setup_problems_are_usage_errors(self, monkeypatch, capsys, problem, message):
+        def fail(port):
+            raise problem
+
+        monkeypatch.setattr(cli.gateway, "make_server", fail)
+        with pytest.raises(SystemExit) as exit_info:
+            cli.main(["gateway"])
+        assert exit_info.value.code == 2
+        assert message in capsys.readouterr().err
