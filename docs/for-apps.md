@@ -47,7 +47,7 @@ reply = chat(
 reply.content        # the answer (None if the model only asked for tools)
 reply.reasoning      # the model's thinking, if the server split it out
 reply.tool_calls     # [{"id", "type", "function": {"name", "arguments"}}], or []
-reply.finish_reason  # "stop", "tool_calls", or "length" (cut off: raise max_tokens)
+reply.finish_reason  # "stop", "tool_calls", or "length" (cut off: raise max_tokens, and see below)
 reply.usage          # {"prompt", "completion", "cached"} tokens
 reply.id             # this call's record id (None for an ephemeral call: there's no record)
 reply.message        # the reply as an assistant message, to append for the next call
@@ -91,6 +91,12 @@ leaves it out of its own log too), and `reply.id` is `None`. It's opt-in per cal
 is always to record. Use it for what you'd rather not have on disk at all; the cost is that the
 call can't be looked at or trained on later.
 
+**A cut-off reply isn't an answer.** When `finish_reason` is `"length"`, the model ran out of
+`max_tokens`, and if that happened while it was still thinking, oMLX returns the unfinished
+thinking as `content` (with no `reasoning`): all 9 cut-off calls recorded by 2026-11-21 were
+like that. Don't show or send that content; treat it as a failure (jewels falls back to the
+idea as written) or ask again with a higher `max_tokens`.
+
 ## 4. What `metadata` is for
 
 Anything about the call that only your app knows and you'd want later: the job or
@@ -123,6 +129,7 @@ session's `trace.jsonl` lists every record id in order. The format is defined in
 | bad `app` name, `metadata` not a JSON-storable dict | `ValueError`, before any model time is spent; nothing recorded |
 | `OMLX_API_KEY` not set | `orchestra.providers.MissingAPIKey`, recorded, then raised |
 | the server fails, times out, or you press Ctrl-C | the original exception, recorded, then raised |
+| the server answers with an error instead of a reply (oMLX, when it fails late: e.g. `max_tokens` ran out in the middle of a tool call) | `orchestra.providers.ServerError`, with the server's own message and code, recorded, then raised (through the gateway: a 500 with the server's error) |
 
 Calls are safe from several threads at once.
 

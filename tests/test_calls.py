@@ -5,7 +5,7 @@ import pytest
 from orchestra.providers import omlx
 from orchestra import chat
 from orchestra.providers import MissingAPIKey
-from tests.fakes import FakeClient, call, reply
+from tests.fakes import INCOMPLETE_TOOL_CALL, FakeClient, call, failed, reply
 from tests.test_records import read_log
 
 MESSAGES = [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "6 times 7?"}]
@@ -144,3 +144,9 @@ class TestEphemeral:
         assert ask(FakeClient([reply("42")])).id is not None
         assert len(read_log(orchestra_dir, "jewels")) == 1
 
+
+def test_a_server_error_in_a_200_is_recorded_with_the_servers_words(orchestra_dir):
+    with pytest.raises(omlx.ServerError):
+        ask(FakeClient([failed(INCOMPLETE_TOOL_CALL)]))
+    (record,) = read_log(orchestra_dir, "jewels")
+    assert record["error"] == "ServerError: Model output contains an unrecoverable tool call. (incomplete_tool_call)"

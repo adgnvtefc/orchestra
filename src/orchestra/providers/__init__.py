@@ -8,6 +8,6 @@ send() returning the same plain dict. (That dict was designed from one example, 
 expect it to change when a second provider gives a real comparison.)
 """
 
-from orchestra.providers.omlx import MissingAPIKey, accepts_key, error_response, models, send
+from orchestra.providers.omlx import MissingAPIKey, ServerError, accepts_key, error_response, models, send
 
-__all__ = ["MissingAPIKey", "accepts_key", "error_response", "models", "send"]
+__all__ = ["MissingAPIKey", "ServerError", "accepts_key", "error_response", "models", "send"]

@@ -274,7 +274,7 @@ client = OpenAI(base_url="http://127.0.0.1:8001/textbot/v1", api_key=OMLX_API_KE
 | **Key** | the model server's own (`OMLX_API_KEY`), so it lets in exactly who oMLX would |
 | **Request** | `model`, `messages`, and optionally `temperature`, `max_tokens`, `tools`; `metadata` (kept with the record, not sent to the model); `stream` only `false`. Anything else is refused (400), never silently dropped |
 | **Response** | the model server's, unchanged; the record's id in the `X-Orchestra-Record` header |
-| **Errors** | the server's own (same status); 502 if it can't be reached, 504 if it timed out |
+| **Errors** | the server's own (same status; a 200 that holds only an error becomes a 500); 502 if it can't be reached, 504 if it timed out |
 | **Data** | none of its own: calls are records in `~/.orchestra/<app>/log/`, like `chat()`'s |
 
 Set the gateway's URL only in the apps that should use it, never in orchestra's own `.env`

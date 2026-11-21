@@ -25,6 +25,17 @@ TIMEOUT = 600
 MAX_RETRIES = 2
 
 
+class ServerError(Exception):
+    """The server answered, but with an error instead of a reply. oMLX does this when a call
+    fails after it already sent its 200 headers (its keepalive mode): the body is only
+    {"error": {...}}. Seen when a model runs out of max_tokens in the middle of a tool call
+    (code "incomplete_tool_call"). `error` is the server's error object, as it sent it."""
+
+    def __init__(self, error: dict):
+        self.error = error
+        super().__init__(f"{error.get('message')} ({error.get('code')})")
+
+
 class MissingAPIKey(Exception):
     """The model server's API key isn't set. An ordinary exception, so a program using the
     harness can catch it; only an interface (the CLI) decides to exit over it."""
@@ -107,6 +118,9 @@ def send(request: dict) -> dict:
     #     "usage": {"prompt_tokens": ..., "completion_tokens": ..., "prompt_tokens_details": {"cached_tokens": ...}},
     #   }
     # The SDK parses this into Python objects, so fields are attributes: response.choices[0].message.content
+    if not response.choices:  # a 200 whose body is only {"error": {...}}: see ServerError
+        error = (response.model_extra or {}).get("error")
+        raise ServerError(error if isinstance(error, dict) else {"message": "the server's reply had no choices", "code": None})
     choice = response.choices[0]
     message = choice.message
     usage = {"prompt": 0, "completion": 0, "cached": 0}
@@ -157,6 +171,8 @@ def error_response(error: BaseException) -> tuple[int, dict]:
     error object; a timeout is 504 and an unreachable server 502, the usual statuses for a
     gateway whose upstream failed; anything else is 500.
     """
+    if isinstance(error, ServerError):  # the server's own error object, though it came with a 200
+        return 500, error.error
     if isinstance(error, APIStatusError):
         if isinstance(error.body, dict):
             return error.status_code, error.body

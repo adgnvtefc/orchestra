@@ -12,7 +12,7 @@ import openai
 import pytest
 
 from orchestra.interfaces import gateway
-from tests.fakes import FakeClient, call, reply, use_model
+from tests.fakes import INCOMPLETE_TOOL_CALL, FakeClient, call, failed, reply, use_model
 from tests.test_records import read_log
 
 KEY = FakeClient.api_key
@@ -215,6 +215,13 @@ class TestModelServerFails:
         status, _, body = post(url)
         assert (status, body) == (400, {"error": {"message": "model not loaded", "type": "invalid_request_error"}})
         assert read_log(orchestra_dir, "textbot")[0]["error"].startswith("BadRequestError")
+
+    def test_a_late_failure_in_a_200_is_a_500_with_the_servers_error(self, serve, orchestra_dir):
+        # a client like chaos then gets the server's real reason, not a body without choices
+        url, _ = serve([failed(INCOMPLETE_TOOL_CALL)])
+        status, _, body = post(url)
+        assert (status, body) == (500, {"error": INCOMPLETE_TOOL_CALL})
+        assert "incomplete_tool_call" in read_log(orchestra_dir, "textbot")[0]["error"]
 
     def test_an_unreachable_server_is_a_bad_gateway(self, serve, orchestra_dir):
         request = httpx2.Request("POST", "http://127.0.0.1:8000/v1/chat/completions")

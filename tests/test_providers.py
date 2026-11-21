@@ -7,7 +7,7 @@ import openai
 import pytest
 
 from orchestra.providers import MissingAPIKey, omlx
-from tests.fakes import FakeClient, call, reply
+from tests.fakes import INCOMPLETE_TOOL_CALL, FakeClient, call, failed, reply
 
 
 @pytest.fixture
@@ -176,3 +176,25 @@ class TestErrorResponse:
     def test_anything_else(self):
         assert omlx.error_response(RuntimeError("boom")) == (500, {"message": "RuntimeError: boom", "type": "server_error"})
 
+
+class TestServerError:
+    """oMLX's late failure: a 200 whose body is only {"error": ...} (reproduced 2026-11-21: a tool
+    call cut off by max_tokens). Before this, reading it crashed with a bare TypeError."""
+
+    def send(self, response):
+        client = FakeClient([response])
+        omlx.client = lambda: client
+        return omlx.send({"model": "m", "messages": []})
+
+    def test_raises_the_servers_own_error(self):
+        with pytest.raises(omlx.ServerError) as info:
+            self.send(failed(INCOMPLETE_TOOL_CALL))
+        assert info.value.error == INCOMPLETE_TOOL_CALL
+        assert str(info.value) == "Model output contains an unrecoverable tool call. (incomplete_tool_call)"
+
+    def test_no_error_object_either(self):
+        with pytest.raises(omlx.ServerError, match="had no choices"):
+            self.send(failed())
+
+    def test_passed_on_as_a_500_with_the_servers_error(self):
+        assert omlx.error_response(omlx.ServerError(INCOMPLETE_TOOL_CALL)) == (500, INCOMPLETE_TOOL_CALL)

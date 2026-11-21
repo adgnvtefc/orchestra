@@ -8,6 +8,7 @@ import copy
 import itertools
 import json
 
+from openai._models import construct_type
 from openai.pagination import SyncPage
 from openai.types import Model
 from openai.types.chat import ChatCompletion
@@ -56,6 +57,18 @@ def reply(
             **({"usage": usage} if usage else {}),
         }
     )
+
+
+def failed(error: dict | None = None):
+    """A 200 response whose body is only {"error": ...}, built the way the openai SDK builds it
+    (choices is None). oMLX sends this when a call fails late, e.g. max_tokens ran out in the
+    middle of a tool call. error=None: a body with neither choices nor an error."""
+    body = {"error": error} if error is not None else {}
+    return construct_type(type_=ChatCompletion, value=body)
+
+
+INCOMPLETE_TOOL_CALL = {"message": "Model output contains an unrecoverable tool call.", "type": "server_error",
+                        "param": None, "code": "incomplete_tool_call"}  # oMLX's own words (2026-11-21)
 
 
 class FakeClient:

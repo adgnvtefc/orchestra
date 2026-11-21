@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-21, the gateway passes on the server's model list (`/<app>/v1/models`)
+**Last updated:** 2026-11-21, a late server failure (a 200 with only an error) raises `ServerError`; `/<app>/v1/models` on the gateway
 
 ---
 
@@ -511,7 +511,7 @@ sequenceDiagram
     C->>R: record: request, response (reasoning too), usage, metadata
     C-->>G: Reply (raw = the server's response, unchanged)
     G-->>App: 200, the server's JSON + X-Orchestra-Record header
-    Note over C,G: a failed call is recorded with its error, then<br/>passed on: the server's own status, 502 unreachable, 504 timeout
+    Note over C,G: a failed call is recorded with its error, then passed on:<br/>the server's own status (a 200 with only an error: 500),<br/>502 unreachable, 504 timeout
 ```
 
 - **Port 8001** (`$PORT`), on `127.0.0.1` only. `GET /health` answers `ok`, for monitor-hub.

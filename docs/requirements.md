@@ -115,6 +115,11 @@ Replaces the plan in [state-and-direction.md](state-and-direction.md). One commi
 2. ✅ A sturdier chat layer, cut down by what the records show (4,657 calls by 2026-11-21):
    oMLX already splits reasoning out of the answer (no inline `<think>` in any of them), the
    slowest call took 83 s of the 600 s timeout, and `max_tokens` is already a `chat()` option.
+   **Except when a reply is cut off while thinking:** then the unfinished thinking *is* the
+   `content` (all 9 cut-off calls). Documented for apps (for-apps.md) rather than guessed at
+   in code; textbot sends cut-off content as a text (flagged).
+   Also found: a late oMLX failure arrives as a 200 with only `{"error": ...}`; the provider
+   now raises `ServerError` with the server's words (this was tonight's chaos crash).
    What was missing: retries existed but were the SDK's hidden default. Now set explicitly
    (2, as before) and documented. **Open:** timeouts are retried too, so a stuck call takes up
    to ~30 minutes to fail (Q10).
