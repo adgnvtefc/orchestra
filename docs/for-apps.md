@@ -51,6 +51,7 @@ reply.finish_reason  # "stop", "tool_calls", or "length" (cut off: raise max_tok
 reply.usage          # {"prompt", "completion", "cached"} tokens
 reply.id             # this call's record id
 reply.message        # the reply as an assistant message, to append for the next call
+reply.raw            # the server's whole response, exactly as sent (not recorded; the gateway passes it on)
 ```
 
 An app running **its own loop** (its own tools, like chaos) calls `chat()` each step and

@@ -96,9 +96,16 @@ class TestSend:
         assert answer == {
             "content": "42", "reasoning": "6*7", "tool_calls": [], "finish_reason": "stop", "model": "fake-model",
             "usage": {"prompt": 20, "completion": 5, "cached": 12},
-            "server_usage": answer["server_usage"],
+            "server_usage": answer["server_usage"], "raw": answer["raw"],
         }
         assert answer["server_usage"]["total_tokens"] == 25  # the server's own block, kept whole
+
+    def test_raw_is_the_response_exactly_as_sent(self):
+        response = reply("42", reasoning="6*7")
+        raw = self.send(FakeClient([response]))["raw"]
+        assert raw == response.model_dump(exclude_unset=True)
+        assert raw["choices"][0]["message"]["reasoning_content"] == "6*7"  # oMLX's extra field survives
+        assert "usage" not in raw and "service_tier" not in raw  # nothing the server didn't send
 
     def test_tool_calls_are_plain_dicts(self):
         wanted = call("bash", {"command": "ls"}, id="call_1")

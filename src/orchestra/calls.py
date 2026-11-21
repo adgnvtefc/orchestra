@@ -32,6 +32,9 @@ class Reply:
     model: str | None  # the model the server says answered
     usage: dict  # {"prompt", "completion", "cached"} tokens
     seconds: float
+    # The server's whole response as JSON, exactly as sent (oMLX's extra fields included).
+    # For passing on unchanged, as the gateway does. Not recorded: the record already has its content.
+    raw: dict
 
     @property
     def message(self) -> dict:
@@ -87,6 +90,7 @@ def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float |
         model=answer["model"],
         usage=answer["usage"],
         seconds=_since(started),
+        raw=answer["raw"],
     )
     record["seconds"] = reply.seconds
     record["response"] = {

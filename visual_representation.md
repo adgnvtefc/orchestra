@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-21, the provider sets the client's retries explicitly (2, the SDK's default)
+**Last updated:** 2026-11-21, `Reply.raw` carries the server's whole response, for the gateway to pass on
 
 ---
 

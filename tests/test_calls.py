@@ -37,6 +37,11 @@ class TestReply:
     def test_no_usage_reported(self):
         assert ask(FakeClient([reply("hi")])).usage == {"prompt": 0, "completion": 0, "cached": 0}
 
+    def test_raw_is_the_servers_response_and_is_not_recorded(self, orchestra_dir):
+        result = ask(FakeClient([reply("42", reasoning="6*7")]))
+        assert result.raw["choices"][0]["message"] == {"role": "assistant", "content": "42", "reasoning_content": "6*7"}
+        assert "raw" not in read_log(orchestra_dir, "jewels")[0]  # the record has the content already
+
     def test_reply_id_is_the_records_id(self, orchestra_dir):
         result = ask(FakeClient([reply("hi")]))
         assert read_log(orchestra_dir, "jewels")[0]["id"] == result.id
