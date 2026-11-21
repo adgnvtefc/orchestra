@@ -279,6 +279,18 @@ client = OpenAI(base_url="http://127.0.0.1:8001/textbot/v1", api_key=OMLX_API_KE
 Set the gateway's URL only in the apps that should use it, never in orchestra's own `.env`
 (which some apps also read): the gateway would then be forwarding to itself, so it refuses to start.
 
+**Always on** (it should be: an app whose calls go through it fails if it's down):
+
+```bash
+launchd/install.sh             # starts it now and at every login; restarts it if it stops
+```
+
+The LaunchAgent (`com.hanmo.orchestra-gateway`) runs `uv run orchestra gateway` in
+`~/projects/harness` with `PORT=8001`, and logs each request (method, path, status; never
+content) to `~/.orchestra/orchestra-gateway/gateway.log`. The script also makes `~/.orchestra`
+owner-only. After installing, add it to monitor-hub's `SERVICES`:
+`{ port: 8001, name: 'orchestra gateway', path: '/health' }`.
+
 ## Using it from Python, with your own tools
 
 Another project (or a script) can drive the harness directly and add its own tools,
@@ -325,6 +337,23 @@ loading a `.env` file is the CLI's job, so set them however your program likes. 
 key raises `orchestra.providers.MissingAPIKey`, an ordinary exception your program can catch.
 `resume_conversation(session_id, project=project)` continues a saved session (its agent file
 always comes from the folder the session was created in).
+
+## Exceptions and flags
+
+- **The gateway is this Mac only** (`127.0.0.1`), not the tailnet: every app that uses it runs
+  here. Opening it wider would need its own decision.
+- **No catseye events:** the gateway and `chat()` aren't used by people directly, and every
+  call is already recorded in `~/.orchestra/`, in more detail than an event could hold.
+- **`~/.orchestra` was readable by other accounts** (folder `755`, records `644`) until
+  `launchd/install.sh` makes it `700`. Records hold every prompt and answer, texts included.
+- **The gateway doesn't stream yet** (`stream: true` is refused with a 400). No app needs it today.
+- **A call that times out is retried** (the SDK's default), so a stuck call takes up to about
+  30 minutes to fail. Open question Q10 in `docs/requirements.md`.
+- **Model calls that bypass orchestra:** chaos (its own client) and textbot (until its
+  `OMLX_BASE_URL` points at the gateway).
+- **One sandbox test fails on this Mac** (`test_tools_can_look_for_config_up_the_tree`): inside
+  the sandbox, `/usr/bin/python3`'s launcher can't write its cache in the temp folder and
+  prints a warning. The command still works; the test sees the extra stderr.
 
 ## Development
 

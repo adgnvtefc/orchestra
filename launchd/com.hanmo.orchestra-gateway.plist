@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.hanmo.orchestra-gateway</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/homebrew/bin/uv</string>
+		<string>run</string>
+		<string>orchestra</string>
+		<string>gateway</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PORT</key>
+		<string>8001</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/.orchestra/orchestra-gateway/gateway.log</string>
+	<key>StandardOutPath</key>
+	<string>__HOME__/.orchestra/orchestra-gateway/gateway.log</string>
+	<key>WorkingDirectory</key>
+	<string>__HOME__/projects/harness</string>
+</dict>
+</plist>

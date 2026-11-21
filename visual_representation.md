@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-21, the gateway: `chat()` over HTTP for any app (section 12)
+**Last updated:** 2026-11-21, the gateway, always on through launchd (section 12)
 
 ---
 
@@ -508,6 +508,7 @@ sequenceDiagram
 ```
 
 - **Port 8001** (`$PORT`), on `127.0.0.1` only. `GET /health` answers `ok`, for monitor-hub.
+- **Always on** through launchd (`launchd/install.sh`): started at login, restarted if it stops.
 - **Faithful or refused:** the gateway sends exactly what it was asked, or refuses (400) and
   says why. It never drops an option it can't handle, because the record must be what was sent.
 - **The same record as `chat()`:** the app is the first part of the path; `metadata` in the
@@ -519,7 +520,7 @@ sequenceDiagram
 
 What's planned, in rough order. Each becomes a diagram change when it lands.
 
-- **The gateway, always on** (launchd), then **textbot and chaos through it**. (jewels and better-pixels already use `chat()`.)
+- **textbot and chaos through the gateway.** (jewels and better-pixels already use `chat()`.)
 - **Ephemeral calls:** no record at all, by choice (`chat(ephemeral=True)`, `/<app>/ephemeral/v1`).
 - **Symphonies:** an app's group of sessions, sharing an agent, a folder, and notes.
 - **Reading records:** `orchestra log` to list records, show a session as a tree, and total tokens by app.

@@ -19,7 +19,7 @@ they're kept working, not extended, until an app needs them.
 
 | # | Requirement | Status |
 |---|---|---|
-| R15 | The **chat** layer is reachable with almost no work from the app: a **gateway** (an OpenAI-compatible HTTP endpoint that records each call and forwards it to the model server), usable from any app in any language by changing its base URL, and the `chat()` function for Python apps. Both write the same records. | 🟡 `chat()` and the gateway (`orchestra gateway`, port 8001) work; the gateway isn't always-on yet (Q7) |
+| R15 | The **chat** layer is reachable with almost no work from the app: a **gateway** (an OpenAI-compatible HTTP endpoint that records each call and forwards it to the model server), usable from any app in any language by changing its base URL, and the `chat()` function for Python apps. Both write the same records. | 🟡 `chat()` and the gateway (`orchestra gateway`, port 8001) work; always-on is ready (`launchd/install.sh`) but not installed |
 | R16 | The **agent** and **symphony** layers are used as a Python library. | ✅ agent |
 | R17 | **Coverage:** every model call my apps make goes through orchestra (jewels, textbot, chaos). | 🟡 jewels only |
 
@@ -118,7 +118,7 @@ Replaces the plan in [state-and-direction.md](state-and-direction.md). One commi
    What was missing: retries existed but were the SDK's hidden default. Now set explicitly
    (2, as before) and documented. **Open:** timeouts are retried too, so a stuck call takes up
    to ~30 minutes to fail (Q10).
-3. 🟡 The gateway (R15): built and tested (live too); always-on next.
+3. ✅ The gateway (R15): built, tested (live too), and ready to be always on (`launchd/`).
 4. textbot through the gateway (R17).
 5. Ephemeral `chat()` (R5).
 6. Symphonies, designed around shared notes first (R8), driven by textbot.
