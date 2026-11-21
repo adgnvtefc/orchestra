@@ -21,7 +21,7 @@ they're kept working, not extended, until an app needs them.
 |---|---|---|
 | R15 | The **chat** layer is reachable with almost no work from the app: a **gateway** (an OpenAI-compatible HTTP endpoint that records each call and forwards it to the model server), usable from any app in any language by changing its base URL, and the `chat()` function for Python apps. Both write the same records. | 🟡 `chat()` and the gateway (`orchestra gateway`, port 8001) work; always-on is ready (`launchd/install.sh`) but not installed |
 | R16 | The **agent** and **symphony** layers are used as a Python library. | ✅ agent |
-| R17 | **Coverage:** every model call my apps make goes through orchestra (jewels, textbot, chaos). | 🟡 jewels only |
+| R17 | **Coverage:** every model call my apps make goes through orchestra (jewels, textbot, chaos). | 🟡 jewels and better-pixels (`chat()`). textbot's and chaos's own code ran through the gateway unchanged (2026-11-21); switching each is one setting (`OMLX_BASE_URL`), not done yet |
 
 ## Entry points: three layers, each usable on its own
 
@@ -124,17 +124,23 @@ Replaces the plan in [state-and-direction.md](state-and-direction.md). One commi
    (2, as before) and documented. **Open:** timeouts are retried too, so a stuck call takes up
    to ~30 minutes to fail (Q10).
 3. ✅ The gateway (R15): built, tested (live too), and ready to be always on (`launchd/`).
-4. textbot through the gateway (R17).
+4. 🟡 textbot through the gateway (R17): verified with its own `ask_model`, unchanged; switching it
+   is `OMLX_BASE_URL=http://127.0.0.1:8001/textbot/v1` where it's started. Decide first: it sends
+   cut-off replies (the model's unfinished thinking) as texts.
 5. ✅ Ephemeral `chat()` (R5), and on the gateway (Q6). Ephemeral sessions: with symphonies.
 6. Symphonies, designed around shared notes first (R8), driven by textbot.
 7. ✅ `orchestra log`: read records back (totals per app, an app's latest records, one record).
 
-Later: chaos through the gateway (R17). Secondary: scratchpads (R10–R12), the sandbox holes.
+Later: chaos through the gateway (R17): verified with its own `server_models()` and `chat()`, but
+its calls may take 900 s and the gateway gives the model server 600 s (Q10). Secondary:
+scratchpads (R10–R12), the sandbox holes.
 
 ## Open questions
 
-- **Q10. Should a timed-out call be retried?** Today (the SDK's default) it is, twice, so a stuck
-  call fails after up to 3 × 600 s. Options: keep it; a shorter timeout; or retry connection
-  errors and 5xx but not timeouts.
+- **Q10. Timeouts.** (a) Should a timed-out call be retried? Today (the SDK's default) it is,
+  twice, so a stuck call fails after up to 3 × 600 s. Options: keep it; a shorter timeout; or
+  retry connection errors and 5xx but not timeouts. (b) chaos allows a call 900 s (16K-token
+  replies at ~32 tokens/s), longer than orchestra's 600 s, so through the gateway its longest
+  calls would get a 504. Raise orchestra's timeout, or let a caller ask for a longer one.
 - **Q9. What exactly does a textbot symphony hold?** Likely the contact's notes plus a reference
   to their iMessage history. Decide before building symphonies.
