@@ -106,8 +106,11 @@ Calls are safe from several threads at once.
 
 ## 7. Not there yet
 
-- **No retries,** and the timeout is the client's 600 seconds. Catch errors and fall back
-  (jewels uses the idea as written). Retries and a shorter timeout are planned.
+- **Retries are the openai SDK's:** each call is retried up to 2 times on connection
+  errors, timeouts, and 408/409/429/5xx responses, 0.5 to 8 seconds apart, and each attempt
+  may take up to 600 seconds. So a call that keeps timing out fails only after ~30 minutes.
+  The record shows the whole call (its `seconds` include any retries), not each attempt.
+  Catch errors and fall back (jewels uses the idea as written).
 - **No way to read records back** except opening the files; an `orchestra log` command is planned.
 - **Text models only.** Image generation (`image()`) is planned, recorded the same way.
 

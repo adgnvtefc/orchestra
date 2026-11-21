@@ -50,6 +50,10 @@ class TestMakeClient:
         env.setenv("OMLX_API_KEY", "test-key")
         assert omlx.make_client().timeout == 600
 
+    def test_retries_are_set_here_not_left_to_the_sdk(self, env):
+        env.setenv("OMLX_API_KEY", "test-key")
+        assert omlx.make_client().max_retries == omlx.MAX_RETRIES == 2
+
 
 class TestClient:
     def test_made_once_then_reused(self, env):

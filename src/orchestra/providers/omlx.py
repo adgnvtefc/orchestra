@@ -14,6 +14,15 @@ import os
 
 from openai import OpenAI
 
+# How long one attempt may take. Local models can be slow (model load + long prefill +
+# thinking); the slowest recorded call so far took 83 s.
+TIMEOUT = 600
+# The openai SDK retries failed attempts by itself: connection errors, timeouts, and
+# 408/409/429/5xx responses, waiting 0.5 s to 8 s in between. 2 is the SDK's default,
+# written out so it's a decision here rather than a hidden one. Since timeouts are retried
+# too, a call that keeps timing out takes up to (1 + MAX_RETRIES) * TIMEOUT before failing.
+MAX_RETRIES = 2
+
 
 class MissingAPIKey(Exception):
     """The model server's API key isn't set. An ordinary exception, so a program using the
@@ -33,7 +42,8 @@ def make_client() -> OpenAI:
     return OpenAI(
         base_url=os.environ.get("OMLX_BASE_URL", "http://127.0.0.1:8000/v1"),
         api_key=api_key,
-        timeout=600,
+        timeout=TIMEOUT,
+        max_retries=MAX_RETRIES,
     )
 
 

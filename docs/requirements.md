@@ -112,7 +112,12 @@ Decided 2026-11-21:
 Replaces the plan in [state-and-direction.md](state-and-direction.md). One commit per step.
 
 1. ~~jewels onto `chat()`~~ ✅
-2. A sturdier chat layer: retries, timeouts, `max_tokens`, reasoning kept out of the answer.
+2. ✅ A sturdier chat layer, cut down by what the records show (4,657 calls by 2026-11-21):
+   oMLX already splits reasoning out of the answer (no inline `<think>` in any of them), the
+   slowest call took 83 s of the 600 s timeout, and `max_tokens` is already a `chat()` option.
+   What was missing: retries existed but were the SDK's hidden default. Now set explicitly
+   (2, as before) and documented. **Open:** timeouts are retried too, so a stuck call takes up
+   to ~30 minutes to fail (Q10).
 3. The gateway (R15).
 4. textbot through the gateway (R17).
 5. Ephemeral `chat()` (R5).
@@ -123,5 +128,8 @@ Later: chaos through the gateway (R17). Secondary: scratchpads (R10–R12), the 
 
 ## Open questions
 
+- **Q10. Should a timed-out call be retried?** Today (the SDK's default) it is, twice, so a stuck
+  call fails after up to 3 × 600 s. Options: keep it; a shorter timeout; or retry connection
+  errors and 5xx but not timeouts.
 - **Q9. What exactly does a textbot symphony hold?** Likely the contact's notes plus a reference
   to their iMessage history. Decide before building symphonies.

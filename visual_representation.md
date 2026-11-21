@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-10-26, only the provider holds a model client; nothing passes one around
+**Last updated:** 2026-11-21, the provider sets the client's retries explicitly (2, the SDK's default)
 
 ---
 
@@ -426,7 +426,7 @@ src/orchestra/
   agent.py                      the loop
   calls.py                      chat(): one model call for any app, made and recorded
   records.py                    the record format, the only writer of <app>/log/, and app_dir()
-  providers/    omlx.py         the model server: client (cached), send (the only code that has a client or knows oMLX's responses)
+  providers/    omlx.py         the model server: client (cached; 600 s timeout, 2 retries), send (the only code that has a client or knows oMLX's responses)
   tools/        base.py, toolset.py, builtin/{fs,shell}.py
   policy.py  config.py  environment.py  session.py  tracer.py  provenance.py  sandbox.py
 ```
