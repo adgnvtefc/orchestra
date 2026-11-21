@@ -153,7 +153,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def make_server(port: int = DEFAULT_PORT) -> ThreadingHTTPServer:
+class Server(ThreadingHTTPServer):
+    """One thread per request. A request still in flight doesn't keep the process alive on exit."""
+
+    daemon_threads = True
+    # Connections waiting to be accepted. socketserver's default is 5, so a burst of more than
+    # 5 callers at once had connections reset (found by the 8-thread test). oMLX takes 8 at a
+    # time; this leaves room for many more waiting.
+    request_queue_size = 64
+
+
+def make_server(port: int = DEFAULT_PORT) -> Server:
     """The gateway, listening on 127.0.0.1:`port` (this Mac only), one thread per request.
     Call serve_forever() on it. A missing API key fails here, before it listens, and so
     does a model server URL that is the gateway itself (ValueError)."""
@@ -164,6 +174,4 @@ def make_server(port: int = DEFAULT_PORT) -> ThreadingHTTPServer:
     if upstream.hostname in ("127.0.0.1", "localhost") and upstream.port == port:
         raise ValueError(f"the model server's URL ({upstream.geturl()}, from OMLX_BASE_URL) is the gateway's own "
                          "port: set OMLX_BASE_URL only in the apps that should use the gateway")
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    server.daemon_threads = True  # a request still in flight doesn't keep the process alive on exit
-    return server
+    return Server(("127.0.0.1", port), Handler)

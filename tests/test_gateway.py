@@ -107,14 +107,18 @@ class TestChat:
         assert answer.choices[0].message.content == "42"
         assert answer.choices[0].message.reasoning_content == "thinking"
 
-    def test_calls_from_several_threads_at_once(self, serve, orchestra_dir):
-        url, _ = serve([reply(str(n)) for n in range(8)])
-        threads = [threading.Thread(target=post, args=(url,)) for _ in range(8)]
+    def test_a_burst_of_callers_at_once(self, serve, orchestra_dir):
+        # 32 at once: with socketserver's default backlog of 5, some of these were reset
+        callers = 32
+        url, _ = serve([reply(str(n)) for n in range(callers)])
+        statuses = []
+        threads = [threading.Thread(target=lambda: statuses.append(post(url)[0])) for _ in range(callers)]
         for thread in threads:
             thread.start()
         for thread in threads:
             thread.join()
-        assert sorted(r["response"]["content"] for r in read_log(orchestra_dir, "textbot")) == [str(n) for n in range(8)]
+        assert statuses == [200] * callers
+        assert sorted(int(r["response"]["content"]) for r in read_log(orchestra_dir, "textbot")) == list(range(callers))
 
 
 class TestRefused:
