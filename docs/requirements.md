@@ -6,7 +6,22 @@ Why things are the way they are: [decisions.md](decisions.md).
 
 **Status:** ✅ done · 🟡 partly · ⬜ not yet
 
+## Direction (2026-11-21)
+
+Orchestra is **the platform my apps run their local models through**: every call recorded,
+memory for long-running conversations (symphonies), and easy to plug into. It is not mainly a
+coding agent; frontier tools do that better. Coding features stay, but are **secondary**:
+they're kept working, not extended, until an app needs them.
+
 ---
+
+## Connecting: low overhead for calls, a library for the rest
+
+| # | Requirement | Status |
+|---|---|---|
+| R15 | The **chat** layer is reachable with almost no work from the app: a **gateway** (an OpenAI-compatible HTTP endpoint that records each call and forwards it to the model server), usable from any app in any language by changing its base URL, and the `chat()` function for Python apps. Both write the same records. | 🟡 `chat()` exists; the gateway doesn't |
+| R16 | The **agent** and **symphony** layers are used as a Python library. | ✅ agent |
+| R17 | **Coverage:** every model call my apps make goes through orchestra (jewels, textbot, chaos). | 🟡 jewels only |
 
 ## Entry points: three layers, each usable on its own
 
@@ -30,8 +45,11 @@ Why things are the way they are: [decisions.md](decisions.md).
 |---|---|---|
 | R7 | A **session** is exactly one conversation, with its trace. | ✅ |
 | R8 | A **symphony** holds any number of sessions, plus what they share: to start, the agent and the folder its tools work in; later, shared notes. | ⬜ |
+| R18 | A symphony is **not self-contained**: it can refer to artifacts that live outside orchestra (e.g. a contact's iMessage history) instead of copying them in. | ⬜ |
 
-## Workspaces and scratchpads
+## Workspaces and scratchpads (secondary)
+
+Coding features. Kept as agreed, built when an app needs them.
 
 | # | Requirement | Status |
 |---|---|---|
@@ -79,6 +97,31 @@ Decided 2026-10-29:
 - **Q4. One entry point for agents,** one-shot or multi-turn: `agent(...)` returns a
   conversation; a one-shot task is `agent(...).turn(task)`.
 
+Decided 2026-11-21:
+
+- **Q5. A gateway call names its app in the URL:** `http://127.0.0.1:<port>/<app>/v1`, so any
+  OpenAI client works with only a base-URL change.
+- **Q6. A gateway call asks to be ephemeral in the URL too:** `/<app>/ephemeral/v1`.
+- **Q7. The gateway is always on,** started at login like oMLX, so no app can forget to start
+  it and go unrecorded.
+- **Q8 (direction). In textbot, each contact is a symphony,** referring to that contact's
+  iMessage history rather than storing a copy (R18). Details wait until symphonies are built.
+
+## Order of work (2026-11-21)
+
+Replaces the plan in [state-and-direction.md](state-and-direction.md). One commit per step.
+
+1. ~~jewels onto `chat()`~~ ✅
+2. A sturdier chat layer: retries, timeouts, `max_tokens`, reasoning kept out of the answer.
+3. The gateway (R15).
+4. textbot through the gateway (R17).
+5. Ephemeral `chat()` (R5).
+6. Symphonies, designed around shared notes first (R8), driven by textbot.
+7. `orchestra log`: read records back.
+
+Later: chaos through the gateway (R17). Secondary: scratchpads (R10–R12), the sandbox holes.
+
 ## Open questions
 
-None right now.
+- **Q9. What exactly does a textbot symphony hold?** Likely the contact's notes plus a reference
+  to their iMessage history. Decide before building symphonies.

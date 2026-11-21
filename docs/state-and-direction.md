@@ -1,6 +1,6 @@
 # orchestra: where it stands, and where it's going
 
-A snapshot as of **2026-10-29** (commit `40020b1`). The living versions of the lists here are
+A snapshot as of **2026-10-29** (commit `40020b1`). **Direction and order of work changed 2026-11-21; see [requirements.md](requirements.md).** The living versions of the lists here are
 [requirements.md](requirements.md) (what we build against) and [decisions.md](decisions.md)
 (why things are the way they are).
 
