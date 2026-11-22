@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-21, review fixes: a 60 s limit on reading a request, records appended in one write
+**Last updated:** 2026-11-22, symphonies, step 1: the symphony folder (`symphony.py`, section 13)
 
 ---
 
@@ -430,6 +430,7 @@ src/orchestra/
   interfaces/   cli.py          where a human talks to the harness (terminal now; a web UI later)
                 gateway.py      where another app talks to it: chat() over HTTP (orchestra gateway)
   orchestrator.py               wiring: Conversation, new/resume, no terminal I/O
+  symphony.py                   a symphony's folder: symphony.json, content/, CONDUCTOR.md
   agent.py                      the loop
   calls.py                      chat(): one model call for any app, made and recorded
   records.py                    the record format: writes <app>/log/, reads it back (apps, read, find, summarize), app_dir()
@@ -467,6 +468,7 @@ flowchart TD
     orch --> tools_api["tools/__init__.py<br/>public API"]
     orch --> tracer["tracer.py<br/>JSONL events"]
     agent --> tracer
+    symphonymod["symphony.py<br/>a symphony's folder:<br/>symphony.json, content/"] --> records
     calls["calls.py<br/>chat(), Reply"] --> records["records.py<br/>record format (write + read),<br/>app folders"]
     calls --> providers
     records --> prov
@@ -527,13 +529,35 @@ sequenceDiagram
 
 ---
 
+## 13. Symphonies: a long-lived folder sessions share
+
+A symphony is general: any app can have them, and orchestra doesn't know what one is for
+(a contact, a project, a night of building). It holds three things: its sessions, its own
+content, and links to things outside orchestra. Step 1 is the folder; the rest is coming
+in small steps (requirements.md, "Symphony build steps").
+
+```text
+~/.orchestra/<app>/symphonies/<name>/
+  symphony.json      name, app, the default agent for its sessions, created
+  content/           the symphony's own files: deleted with it
+    CONDUCTOR.md     the guide to how it works and what it holds: written by the app,
+                     kept current by agents, loaded into every session (step 3)
+  sessions/<id>/     its sessions (step 2)
+```
+
+- `Symphony.create(name, app=, agent=, conductor=)` makes one; `Symphony.open(name, app=)` reopens it.
+- The app reads and writes `content/` directly, like any folder; agents will use tools (step 4).
+
+---
+
 ## Not built yet
 
 What's planned, in rough order. Each becomes a diagram change when it lands.
 
 - **textbot and chaos through the gateway.** (jewels and better-pixels already use `chat()`.)
 - **Ephemeral sessions:** a whole agent session that leaves nothing behind (ephemeral calls are done).
-- **Symphonies:** an app's group of sessions, sharing an agent, a folder, and notes.
+- **Symphonies, steps 2 to 7:** sessions inside a symphony, what a session starts with, content tools,
+  links, one session at a time, ephemeral sessions (requirements.md, build steps).
 - **More ways to read records:** a session as a tree of its records; search.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.

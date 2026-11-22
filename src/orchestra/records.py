@@ -49,8 +49,8 @@ ORCHESTRA_DIR = Path.home() / ".orchestra"
 # may be called that.
 _RESERVED = {"sessions"}
 
-# App names become folder names, so they're kept to plain ones: no "/", no "..".
-_APP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# App names (and symphony names) become folder names, so they're kept to plain ones: no "/", no "..".
+_PLAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 # "<kind>_<YYYY-MM-DD>T<HH-MM-SS>_<random>": the day in it says which log file holds it.
 _RECORD_ID = re.compile(r"[a-z]+_(\d{4}-\d\d-\d\d)T\d\d-\d\d-\d\d_[0-9a-f]+")
 # One process (jewels' server, say) may save from several threads at once; without this,
@@ -90,10 +90,16 @@ def start(kind: str, *, app: str, metadata: dict | None = None, parent: str | No
     }
 
 
+def check_name(name: str, what: str, example: str) -> None:
+    """Raise ValueError unless `name` is plain enough to be a folder name: letters, digits, . _ -,
+    not starting with . _ or - (so never "..", never hidden). `what` and `example` are for the message."""
+    if not isinstance(name, str) or not _PLAIN_NAME.fullmatch(name):
+        raise ValueError(f"{what} must be a plain name like {example!r} (letters, digits, . _ -), not {name!r}")
+
+
 def check_app(app: str) -> None:
     """Raise ValueError unless `app` can be an app name: it becomes a folder name."""
-    if not isinstance(app, str) or not _APP_NAME.fullmatch(app):
-        raise ValueError(f"app must be a plain name like 'jewels' (letters, digits, . _ -), not {app!r}")
+    check_name(app, "app", "jewels")
     if app in _RESERVED:
         raise ValueError(f"app can't be called {app!r}: ~/.orchestra/{app}/ holds sessions from before apps")
 
