@@ -437,6 +437,27 @@ class TestGateway:
         assert message in capsys.readouterr().err
 
 
+class TestUi:
+    @pytest.fixture
+    def servers(self, monkeypatch):
+        made = []
+        monkeypatch.setattr(cli.ui, "make_server", lambda port: made.append(TestGateway.FakeServer(port)) or made[-1])
+        return made
+
+    def test_serves_until_ctrl_c_and_needs_no_key(self, servers, capsys, no_dotenv):
+        cli.main(["ui"])
+        (server,) = servers
+        assert (server.port, server.closed) == (8002, True)
+        assert "orchestra ui on http://127.0.0.1:8002" in capsys.readouterr().err
+        assert no_dotenv == []  # it reads files only
+
+    def test_port_from_the_environment_or_the_flag(self, servers, monkeypatch):
+        monkeypatch.setenv("PORT", "8123")
+        cli.main(["ui"])
+        cli.main(["ui", "--port", "9002"])
+        assert [s.port for s in servers] == [8123, 9002]
+
+
 class TestLog:
     @pytest.fixture
     def logged(self):
@@ -506,11 +527,3 @@ class TestLog:
         with pytest.raises(SystemExit) as exit_info:
             cli.main(["log"])
         assert exit_info.value.code == 2 and "2026-11-21.jsonl:3: not a record" in capsys.readouterr().err
-
-    @pytest.mark.parametrize("seconds, shown", [(9.84, "9.8s"), (250, "4m 10s"), (41520, "11h 32m")])
-    def test_durations(self, seconds, shown):
-        assert cli._duration(seconds) == shown
-
-    @pytest.mark.parametrize("n, shown", [(999, "999"), (9_999, "9,999"), (45_678, "46K"), (1_234_567, "1.2M")])
-    def test_token_counts(self, n, shown):
-        assert cli._tokens(n) == shown

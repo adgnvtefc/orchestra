@@ -309,6 +309,19 @@ jewels                   494 calls · 2 cut off · 84K tokens in (14K cached), 1
 
 It only reads `~/.orchestra/<app>/log/`; ephemeral calls aren't there to read.
 
+## Seeing it in a browser: `orchestra ui`
+
+```bash
+uv run orchestra ui          # then open http://127.0.0.1:8002  (--port N, or $PORT)
+```
+
+A web page that shows what orchestra holds: every app with its totals, and an app's latest
+calls (what was asked, tokens, time, and whether it failed or was cut off). It only shows:
+it starts nothing and changes nothing. `/health` answers `ok`.
+
+It reads `~/.orchestra/` each time a page is opened, so it's always current. There's no
+JavaScript and nothing is loaded from anywhere else.
+
 ## Using it from Python, with your own tools
 
 Another project (or a script) can drive the harness directly and add its own tools,
@@ -360,6 +373,10 @@ always comes from the folder the session was created in).
 
 - **The gateway is this Mac only** (`127.0.0.1`), not the tailnet: every app that uses it runs
   here. Opening it wider would need its own decision.
+- **The UI has no sign-in and is this Mac only** (`127.0.0.1`): it shows every prompt and answer, so
+  anyone who can open a browser on this Mac can read them. It refuses requests addressed to any
+  other name. Opening it to the tailnet (to read it from a phone) would need a sign-in first.
+- **The UI isn't always on or registered with monitor-hub yet:** it's started by hand (`orchestra ui`).
 - **No catseye events:** the gateway and `chat()` aren't used by people directly, and every
   call is already recorded in `~/.orchestra/`, in more detail than an event could hold.
 - **`~/.orchestra` was readable by other accounts** (folder `755`, records `644`) until

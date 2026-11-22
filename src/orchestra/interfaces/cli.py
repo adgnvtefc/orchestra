@@ -9,6 +9,7 @@ Conversation.turn(), and hands it terminal_approver as the way to ask a human.
     orchestra chat --resume <id>      continue a saved conversation
     orchestra gateway [--port N]      serve the chat layer over HTTP for other apps (gateway.py)
     orchestra log [APP] [--show ID]   read the records back: totals per app, an app's latest, one record
+    orchestra ui [--port N]           show what orchestra holds as a web page, on this Mac (ui.py)
 """
 
 import argparse
@@ -21,7 +22,8 @@ from dotenv import load_dotenv
 
 from orchestra import records
 from orchestra.config import Project, ProjectToolsError
-from orchestra.interfaces import gateway
+from orchestra.interfaces import gateway, ui
+from orchestra.interfaces.wording import count, duration, tokens
 from orchestra.orchestrator import Conversation, new_conversation, resume_conversation, session_exists
 from orchestra.policy import NobodyToAsk, approve_all, asks_human, deny_all, require_sandbox_for_auto_approval
 from orchestra.providers import MissingAPIKey
@@ -71,16 +73,12 @@ def show_step(event: dict) -> None:
 
 def turn_summary(summary: dict) -> str:
     """One line about what a turn cost: (3 model calls · 2 tool calls · 1,904 prompt tokens, 0 cached · 4.2s)"""
-    parts = [_count(summary["steps"], "model call"), _count(summary["tool_calls"], "tool call")]
-    tokens = summary["tokens"]
-    if tokens["prompt"]:  # a server that reports no usage gets no token figures
-        parts.append(f"{tokens['prompt']:,} prompt tokens, {tokens['cached']:,} cached")
+    parts = [count(summary["steps"], "model call"), count(summary["tool_calls"], "tool call")]
+    used = summary["tokens"]
+    if used["prompt"]:  # a server that reports no usage gets no token figures
+        parts.append(f"{used['prompt']:,} prompt tokens, {used['cached']:,} cached")
     parts.append(f"{summary['seconds']:.1f}s")
     return f"({' · '.join(parts)})"
-
-
-def _count(n: int, noun: str) -> str:
-    return f"{n:,} {noun}{'' if n == 1 else 's'}"
 
 
 def chat(conv: Conversation) -> None:
@@ -125,7 +123,7 @@ def main(argv: list[str] | None = None) -> None:
     """CLI entry point (see the module docstring). `argv` defaults to the real command line;
     tests pass their own list."""
     argv = sys.argv[1:] if argv is None else list(argv)
-    if not argv or argv[0] not in ("run", "chat", "gateway", "log", "-h", "--help"):
+    if not argv or argv[0] not in ("run", "chat", "gateway", "log", "ui", "-h", "--help"):
         argv = ["run", *argv]  # plain `orchestra "task"` keeps working
 
     # Options for setting up a new session, shared by both commands.
@@ -176,22 +174,24 @@ def main(argv: list[str] | None = None) -> None:
     log_cmd.add_argument("app", nargs="?", help="an app: its totals and latest records (default: totals for every app)")
     log_cmd.add_argument("--limit", type=int, default=20, help="how many of the app's latest records to list (default 20)")
     log_cmd.add_argument("--show", metavar="RECORD_ID", help="print one whole record, from any app")
+    ui_cmd = commands.add_parser("ui", help="show what orchestra holds as a web page, on this Mac")
+    ui_cmd.add_argument("--port", type=int, help=f"port on 127.0.0.1 (default: $PORT, else {ui.DEFAULT_PORT})")
     args = parser.parse_args(argv)
     if args.command == "log":  # reads files only: no .env, no model
         show_log(args, log_cmd)
+        return
+    if args.command == "ui":  # reads files only too
+        port = _port(args, ui_cmd, ui.DEFAULT_PORT)
+        serve(ui.make_server, port, ui_cmd, f"orchestra ui on http://127.0.0.1:{port}")
         return
     # The terminal's way of supplying the API key: a .env file (here or above). The harness
     # itself only reads environment variables, so programs using it as a library choose their own.
     load_dotenv()
 
     if args.command == "gateway":
-        # $PORT is read only here, so a stray non-number in it can't break the other commands
-        port = args.port or os.environ.get("PORT", gateway.DEFAULT_PORT)
-        try:
-            port = int(port)
-        except ValueError:
-            gateway_cmd.error(f"PORT must be a number, not {port!r}")
-        serve_gateway(port, gateway_cmd)
+        port = _port(args, gateway_cmd, gateway.DEFAULT_PORT)
+        serve(gateway.make_server, port, gateway_cmd,
+              f"orchestra gateway on http://127.0.0.1:{port}  (an app's base URL: http://127.0.0.1:{port}/<app>/v1)")
         return
 
     # The terminal decides how to ask a human; the orchestrator just uses whatever it's given.
@@ -253,16 +253,26 @@ def main(argv: list[str] | None = None) -> None:
     chat(conv)
 
 
-def serve_gateway(port: int, command: argparse.ArgumentParser) -> None:
-    """Run the gateway until Ctrl-C (or launchd stops it). Its request log goes to stderr."""
+def _port(args: argparse.Namespace, command: argparse.ArgumentParser, default: int) -> int:
+    """The port a serving command listens on: --port, else $PORT (how launchd sets it), else `default`.
+    $PORT is read only by those commands, so a stray non-number in it can't break the others."""
+    port = args.port or os.environ.get("PORT", default)
     try:
-        server = gateway.make_server(port)
+        return int(port)
+    except ValueError:
+        command.error(f"PORT must be a number, not {port!r}")
+
+
+def serve(make_server, port: int, command: argparse.ArgumentParser, announcement: str) -> None:
+    """Run a server (the gateway's or the UI's) until Ctrl-C, or launchd stops it. Its
+    request log goes to stderr."""
+    try:
+        server = make_server(port)
     except (MissingAPIKey, ValueError) as e:  # ValueError: the model server's URL is the gateway itself
         command.error(str(e))
-    except OSError as e:  # the port is taken: often another copy of the gateway
+    except OSError as e:  # the port is taken: often another copy of the same server
         command.error(f"can't listen on 127.0.0.1:{port}: {e.strerror}")
-    print(f"orchestra gateway on http://127.0.0.1:{port}  (an app's base URL: http://127.0.0.1:{port}/<app>/v1)",
-          file=sys.stderr, flush=True)
+    print(announcement, file=sys.stderr, flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -304,16 +314,16 @@ def _print_log(args: argparse.Namespace, command: argparse.ArgumentParser) -> No
 
 def _totals_line(totals: dict) -> str:
     """4,163 calls · 1 error · 6 cut off · 2.3M tokens in (1.1M cached), 96K out · 11h 32m · 2026-11-13 to 2026-11-14"""
-    tokens = totals["tokens"]
-    parts = [_count(totals["chats"], "call")]
+    used = totals["tokens"]
+    parts = [count(totals["chats"], "call")]
     if totals["tools"]:
-        parts.append(_count(totals["tools"], "tool run"))
+        parts.append(count(totals["tools"], "tool run"))
     if totals["errors"]:
-        parts.append(_count(totals["errors"], "error"))
+        parts.append(count(totals["errors"], "error"))
     if totals["cut_off"]:
         parts.append(f"{totals['cut_off']:,} cut off")
-    parts.append(f"{_tokens(tokens['prompt'])} tokens in ({_tokens(tokens['cached'])} cached), {_tokens(tokens['completion'])} out")
-    parts.append(_duration(totals["seconds"]))
+    parts.append(f"{tokens(used['prompt'])} tokens in ({tokens(used['cached'])} cached), {tokens(used['completion'])} out")
+    parts.append(duration(totals["seconds"]))
     if totals["first"]:
         first, last = totals["first"][:10], totals["last"][:10]
         parts.append(first if first == last else f"{first} to {last}")
@@ -331,22 +341,4 @@ def _record_line(record: dict) -> str:
         what = f"tool  {record.get('approval') or 'not asked'}"
         how = None
     outcome = f"ERROR {record['error']}" if record["error"] else how or "ok"
-    return f"{when}  {record['id']}  {what}  {_duration(record['seconds'] or 0)}  {outcome}"
-
-
-def _tokens(n: int) -> str:
-    """1234567 -> 1.2M, 45678 -> 46K, 999 -> 999."""
-    if n >= 1_000_000:
-        return f"{n / 1_000_000:.1f}M"
-    if n >= 10_000:
-        return f"{n / 1000:.0f}K"
-    return f"{n:,}"
-
-
-def _duration(seconds: float) -> str:
-    """41520 -> 11h 32m, 250 -> 4m 10s, 9.8 -> 9.8s."""
-    if seconds >= 3600:
-        return f"{int(seconds // 3600)}h {int(seconds % 3600 // 60)}m"
-    if seconds >= 60:
-        return f"{int(seconds // 60)}m {int(seconds % 60)}s"
-    return f"{seconds:.1f}s"
+    return f"{when}  {record['id']}  {what}  {duration(record['seconds'] or 0)}  {outcome}"

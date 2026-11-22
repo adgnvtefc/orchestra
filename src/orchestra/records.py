@@ -30,7 +30,7 @@ its log, by day:
     ~/.orchestra/<app>/log/2026-10-24.jsonl
     ~/.orchestra/<app>/sessions/            (orchestrator.py)
 
-Reading them back is here too (apps, read, find, summarize), so this stays the one module
+Reading them back is here too (apps, read, find, summarize, asked, outcome), so this stays the one module
 that knows what a record's fields are.
 """
 
@@ -190,6 +190,28 @@ def summarize(records: Iterable[dict]) -> dict:
                 totals["tokens"][key] += (record.get("usage") or {}).get(key, 0)
     totals["seconds"] = round(totals["seconds"], 3)
     return totals
+
+
+def asked(record: dict) -> str:
+    """What a chat record's call asked: the text of the last user message it sent ("" if none)."""
+    for message in reversed(record["request"]["messages"]):
+        if message.get("role") == "user":
+            content = message.get("content") or ""
+            if isinstance(content, str):
+                return content
+            # the other OpenAI form: a list of parts, the text ones {"type": "text", "text": ...}
+            return " ".join(part.get("text", "") for part in content if isinstance(part, dict))
+    return ""
+
+
+def outcome(record: dict) -> str:
+    """How a record's work ended, in one word: "error", "cut off" (a model call that ran out
+    of max_tokens), or "ok"."""
+    if record["error"] is not None:
+        return "error"
+    if record["kind"] == "chat" and (record.get("response") or {}).get("finish_reason") == "length":
+        return "cut off"
+    return "ok"
 
 
 def _read_file(path: Path) -> Iterator[dict]:

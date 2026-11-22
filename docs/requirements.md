@@ -56,6 +56,12 @@ they're kept working, not extended, until an app needs them.
 | R24 | Every model call and tool run in a symphony's sessions is recorded with the symphony's name. | ✅ records have a `symphony` field (format v2); a symphony's sessions fill it in for every model call and tool run |
 | R25 | An **ephemeral session** in a symphony can read everything and change nothing, and records nothing (R5). | ✅ every folder and link is read-only to it except its own scratch; it isn't among the symphony's sessions |
 
+## Seeing it
+
+| # | Requirement | Status |
+|---|---|---|
+| R29 | A **UI** shows what orchestra holds, in a browser: every app, its calls, its sessions, its symphonies. **Show-only** for now: it starts nothing and changes nothing. It runs on this Mac only, since it shows every prompt and answer. | 🟡 `orchestra ui` (port 8002): apps and their calls. Still to come: one call opened, sessions, symphonies (see "UI build steps") |
+
 ## Workspaces and scratchpads (secondary)
 
 Coding features. Kept as agreed, built when an app needs them.
@@ -192,6 +198,16 @@ One commit each; each leaves everything working.
    `tools.py`, or `Project.at(..., extra_link_kinds=)`).
 7. ✅ **One session at a time** (R23): per turn, so a session the app never ends can't block the symphony.
 8. ✅ **Ephemeral sessions in a symphony** (R25), and ephemeral sessions anywhere (R5).
+
+## UI build steps (2026-11-22)
+
+Mocked up together first (three screens: an app's calls, one session, one symphony). No
+JavaScript and no dependencies: Python's standard library serves pages built as text.
+
+1. ✅ **Apps and calls**: `orchestra ui`; every app with its totals; an app's totals and latest calls.
+2. ⬜ **One call opened**: the whole request and reply.
+3. ⬜ **Sessions**: an app's sessions, and one session's turns (what was asked, tool runs, the answer).
+4. ⬜ **Symphonies**: an app's symphonies, and one symphony (CONDUCTOR.md, content, links, sessions).
 
 ## Open questions
 

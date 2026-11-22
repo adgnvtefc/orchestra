@@ -1,0 +1,97 @@
+"""UI: a web page that shows what orchestra holds, in a browser (`orchestra ui`). Show-only:
+nothing here starts a session, calls a model or changes a file.
+
+    GET /                 every app with its totals
+    GET /<app>            the app's totals and its latest calls (add ?all for every one)
+    GET /health           "ok" (for monitor-hub)
+
+It shows every prompt and answer, so it listens on 127.0.0.1 only (this Mac) and answers only
+requests addressed to it by that name (see Handler._check_host). There's no sign-in: anyone
+who can open a browser on this Mac can read it.
+
+This module speaks HTTP and decides which data a page needs. Reading the data is its owners'
+job (records.py), and the HTML is pages.py's.
+"""
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote, urlsplit
+
+from orchestra import records
+from orchestra.interfaces import pages
+
+DEFAULT_PORT = 8002  # the gateway's port (8001), plus one
+LATEST = 200  # an app's page shows this many of its latest records, unless asked for all
+
+# No scripts, no outside resources: even if some text got past pages.e(), a browser wouldn't run it.
+CONTENT_POLICY = "default-src 'none'; style-src 'unsafe-inline'"
+
+
+class NotFound(Exception):
+    """The address names nothing: answered with a 404 page saying what's missing."""
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 60  # seconds a connection may sit idle before it's dropped
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        if url.path == "/health":
+            return self._send(200, "ok", "text/plain")
+        if not self._host_is_ours():
+            return self._send(403, "This is orchestra's UI: open it as http://127.0.0.1 or http://localhost.", "text/plain")
+        try:
+            apps = records.apps()
+            html = self._page(url.path, url.query, apps)
+        except NotFound as missing:
+            return self._send(404, pages.not_found(records.apps(), str(missing)))
+        except ValueError as damaged:  # a log line that isn't a record: records.read says which file and line
+            return self._send(500, pages.failed(records.apps(), str(damaged)))
+        self._send(200, html)
+
+    def _page(self, path: str, query: str, apps: list[str]) -> str:
+        """The page at `path`. One part: an app. (More are added as their pages are built.)"""
+        parts = [unquote(part) for part in path.split("/") if part]
+        if not parts:
+            return pages.home([(app, records.summarize(records.read(app))) for app in apps])
+        app = parts[0]
+        if app not in apps:
+            raise NotFound(f"There's no app called {app!r} with records.")
+        if len(parts) == 1:
+            return self._calls(app, apps, everything="all" in query.split("&"))
+        raise NotFound(f"There's no page at {path}.")
+
+    def _calls(self, app: str, apps: list[str], everything: bool) -> str:
+        every = list(records.read(app))
+        shown = every if everything else every[-LATEST:]
+        rows = [{"id": r["id"], "time": r["time"], "kind": r["kind"], "seconds": r["seconds"] or 0,
+                 "asked": records.asked(r) if r["kind"] == "chat" else "",
+                 "tokens_in": (r.get("usage") or {}).get("prompt", 0),
+                 "tokens_out": (r.get("usage") or {}).get("completion", 0),
+                 "outcome": records.outcome(r)} for r in reversed(shown)]
+        return pages.calls(app, apps, records.summarize(every), rows, total=len(every))
+
+    def _host_is_ours(self) -> bool:
+        """Whether the request was addressed to this Mac by a local name. A web page somewhere
+        else can't read this one, unless it tricks the browser into treating its own name as
+        this address (DNS rebinding); then the Host header is that page's name, and we refuse."""
+        host = self.headers.get("Host", "").rsplit(":", 1)[0]
+        return host in ("127.0.0.1", "localhost", "[::1]")
+
+    def _send(self, status: int, body: str, content_type: str = "text/html; charset=utf-8"):
+        data = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Security-Policy", CONTENT_POLICY)
+        self.send_header("Cache-Control", "no-store")  # pages hold prompts and answers: not kept by the browser
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True  # a request still in flight doesn't keep the process alive on exit
+
+
+def make_server(port: int = DEFAULT_PORT) -> Server:
+    """The UI, listening on 127.0.0.1:`port` (this Mac only). Call serve_forever() on it."""
+    return Server(("127.0.0.1", port), Handler)

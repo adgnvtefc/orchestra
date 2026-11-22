@@ -427,8 +427,10 @@ flowchart LR
 
 ```text
 src/orchestra/
-  interfaces/   cli.py          where a human talks to the harness (terminal now; a web UI later)
+  interfaces/   cli.py          where a human talks to the harness, in the terminal
                 gateway.py      where another app talks to it: chat() over HTTP (orchestra gateway)
+                ui.py, pages.py a web page that shows what orchestra holds (orchestra ui): ui.py speaks HTTP, pages.py is the HTML
+                wording.py      how counts, tokens and durations are written, for the CLI and the UI
   orchestrator.py               wiring: Conversation, new/resume, no terminal I/O
   symphony.py                   a symphony's folder: symphony.json, content/, CONDUCTOR.md
   agent.py                      the loop
@@ -440,7 +442,7 @@ src/orchestra/
 ```
 
 Arrows mean "imports". They only point one way: nothing imports an interface (except the CLI,
-which starts the gateway),
+which starts the gateway and the UI),
 nothing but the interface imports the orchestrator,
 tools never import the machinery around them, and `policy.py` imports nothing at runtime.
 
@@ -449,6 +451,11 @@ flowchart TD
     climod["interfaces/cli.py<br/>terminal interface:<br/>commands, chat loop, y/N prompt"] --> orch
     climod --> gatewaymod["interfaces/gateway.py<br/>chat() over HTTP"]
     climod -->|orchestra log| records
+    climod --> uimod["interfaces/ui.py<br/>the web page: HTTP"]
+    uimod --> pagesmod["interfaces/pages.py<br/>the pages' HTML"]
+    uimod --> records
+    pagesmod --> wording["interfaces/wording.py<br/>1.2M, 11h 32m"]
+    climod --> wording
     gatewaymod --> calls
     gatewaymod --> providers
     gatewaymod --> records
@@ -590,6 +597,43 @@ content, and links to things outside orchestra (requirements.md, R8 and R18-R28)
 
 ---
 
+## 14. The UI: what orchestra holds, in a browser
+
+`orchestra ui` serves a web page on this Mac (port 8002). It only shows: every request is a
+GET, and nothing it does starts a session, calls a model or changes a file. Each page is built
+when it's opened, from the files as they are then.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as your browser
+    participant U as interfaces/ui.py
+    participant R as records.py
+    participant P as interfaces/pages.py
+    B->>U: GET /jewels
+    U->>U: is the request addressed to 127.0.0.1 or localhost? (else 403)
+    U->>R: apps(), read("jewels"), summarize(...)
+    R-->>U: jewels' records and totals
+    U->>P: calls(app, totals, rows)
+    P-->>U: one whole page of HTML (every text escaped)
+    U-->>B: 200, with "no scripts, nothing from outside" and "don't keep this" headers
+```
+
+| Address | Shows |
+|---|---|
+| `/` | every app with its totals (what `orchestra log` prints) |
+| `/<app>` | the app's totals, then its latest 200 calls, newest first (`?all`: every one) |
+| `/health` | `ok` |
+
+- **Who knows what:** `ui.py` speaks HTTP and decides which data a page needs; the data's owner
+  reads it (`records.py`); `pages.py` turns it into HTML and reads nothing.
+- **Nothing in a page can run.** Text from a record goes through `html.escape`; there's no
+  JavaScript at all; and the page is sent with a rule that tells the browser to run no script and
+  load nothing from elsewhere, in case some text got through anyway.
+- **A damaged log line** is shown as an error naming the file and line, not skipped.
+
+---
+
 ## Not built yet
 
 What's planned, in rough order. Each becomes a diagram change when it lands.
@@ -597,6 +641,7 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **textbot and chaos through the gateway.** (jewels and better-pixels already use `chat()`.)
 - **The agent builder** (R26): models, skills, tools, and prompts put together into agents, versioned.
 - **Symphony follow-ups:** several sessions at once.
+- **The rest of the UI** (R29): one call opened, sessions, symphonies.
 - **More ways to read records:** a session as a tree of its records; search.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.

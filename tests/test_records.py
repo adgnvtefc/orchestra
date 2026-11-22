@@ -194,3 +194,24 @@ class TestSaveWrites:
         record = {**records.start("chat", app="jewels"), "request": {"messages": ["x" * 100]}}
         records.save(record)
         assert list(records.read("jewels")) == [json.loads(json.dumps(record))]
+
+
+class TestAskedAndOutcome:
+    def test_asked_is_the_last_user_message(self):
+        record = chat_record(request={"model": "m", "messages": [
+            {"role": "user", "content": "first"}, {"role": "assistant", "content": "a"}, {"role": "user", "content": "second"},
+            {"role": "assistant", "content": None, "tool_calls": []}, {"role": "tool", "content": "result"}]})
+        assert records.asked(record) == "second"
+
+    def test_asked_reads_the_parts_form_and_copes_with_none(self):
+        parts = [{"type": "text", "text": "what is"}, {"type": "image_url", "image_url": {}}, {"type": "text", "text": "this?"}]
+        assert records.asked(chat_record(request={"model": "m", "messages": [{"role": "user", "content": parts}]})) == "what is  this?"
+        assert records.asked(chat_record(request={"model": "m", "messages": [{"role": "user", "content": None}]})) == ""
+        assert records.asked(chat_record()) == ""  # no user message at all
+
+    def test_outcome(self):
+        assert records.outcome(chat_record()) == "ok"
+        assert records.outcome(chat_record(response={"finish_reason": "length"})) == "cut off"
+        assert records.outcome(chat_record(error="TimeoutError: slow", response=None)) == "error"
+        tool = {**records.start("tool", app="jewels"), "seconds": 0.1}
+        assert records.outcome(tool) == "ok"
