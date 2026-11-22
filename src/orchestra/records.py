@@ -11,9 +11,11 @@ the same envelope; what's left depends on its kind:
 The envelope:
 
     v          format version: when the format changes, old and new records stay distinguishable
+               (2 since 2026-11-22: adds `symphony`; v1 records have no such key)
     id         "<kind>_<time>_<random>", e.g. "chat_2026-10-24T01-23-51_8a6f3c": unique, and says its day
     parent     the id of the record that caused this one (a tool run, say), or null
     session    the session it belongs to, or null
+    symphony   the symphony it was made for (symphony.py), or null
     app        who asked: "jewels", "chaos"; orchestra's own are "orchestra-<name>" ("orchestra-cli")
     kind       "chat" or "tool"
     time       when it started (local time)
@@ -43,7 +45,7 @@ from pathlib import Path
 
 from orchestra import provenance
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 ORCHESTRA_DIR = Path.home() / ".orchestra"
 # Sessions from before they were grouped by app are in ~/.orchestra/sessions/, so no app
 # may be called that.
@@ -59,7 +61,7 @@ _write_lock = threading.Lock()
 
 
 def start(kind: str, *, app: str, metadata: dict | None = None, parent: str | None = None,
-          session: str | None = None) -> dict:
+          session: str | None = None, symphony: str | None = None) -> dict:
     """A new record's envelope, before the work it records starts.
 
     Checks the caller's input here, so a bad app name or metadata that can't be stored
@@ -67,6 +69,8 @@ def start(kind: str, *, app: str, metadata: dict | None = None, parent: str | No
     in `seconds` and `error` and calls save().
     """
     check_app(app)
+    if symphony is not None:
+        check_name(symphony, "symphony name", "contact-a")
     metadata = {} if metadata is None else metadata
     if not isinstance(metadata, dict):
         raise ValueError(f"metadata must be a dict, not {type(metadata).__name__}")
@@ -80,6 +84,7 @@ def start(kind: str, *, app: str, metadata: dict | None = None, parent: str | No
         "id": f"{kind}_{now:%Y-%m-%dT%H-%M-%S}_{secrets.token_hex(3)}",
         "parent": parent,
         "session": session,
+        "symphony": symphony,
         "app": app,
         "kind": kind,
         "time": now.isoformat(timespec="milliseconds"),

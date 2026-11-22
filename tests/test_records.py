@@ -27,6 +27,15 @@ class TestStart:
         assert (record["seconds"], record["error"]) == (None, None)  # filled in when the work ends
         assert record["orchestra"] == provenance.orchestra_version()
 
+    def test_symphony(self):
+        assert records.start("chat", app="textbot")["symphony"] is None
+        assert records.start("chat", app="textbot", symphony="contact-a")["symphony"] == "contact-a"
+        with pytest.raises(ValueError, match="symphony name must be a plain name"):
+            records.start("chat", app="textbot", symphony="../x")
+
+    def test_version_2_is_the_one_with_symphony(self):
+        assert records.FORMAT_VERSION == 2
+
     def test_id_says_its_day(self):
         record = records.start("chat", app="jewels")
         assert record["id"].split("_")[1][:10] == record["time"][:10]

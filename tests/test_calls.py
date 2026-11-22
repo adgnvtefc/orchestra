@@ -105,7 +105,11 @@ class TestRecord:
         ask(FakeClient([reply("hi")]), metadata={"job": "3f2a", "idea": "autumn"}, parent="tool_x", session="s1")
         record = read_log(orchestra_dir, "jewels")[0]
         assert record["metadata"] == {"job": "3f2a", "idea": "autumn"}
-        assert (record["parent"], record["session"]) == ("tool_x", "s1")
+        assert (record["parent"], record["session"], record["symphony"]) == ("tool_x", "s1", None)
+
+    def test_symphony(self, orchestra_dir):
+        ask(FakeClient([reply("hi")]), app="textbot", symphony="contact-a")
+        assert read_log(orchestra_dir, "textbot")[0]["symphony"] == "contact-a"
 
     @pytest.mark.parametrize("failure", [ConnectionError("server gone"), KeyboardInterrupt()])
     def test_a_failed_call_is_recorded_then_raised(self, orchestra_dir, failure):

@@ -56,7 +56,8 @@ reply.raw            # the server's whole response, exactly as sent (not recorde
 
 An app running **its own loop** (its own tools, like chaos) calls `chat()` each step and
 appends `reply.message`, then a `{"role": "tool", ...}` message per tool call. Pass
-`parent=` or `session=` (any id string of yours) if you want records linked.
+`parent=` or `session=` (any id string of yours) if you want records linked, and `symphony=` (a
+symphony's name) if the call is part of one.
 
 **An orchestra agent** (an `agents/<name>.md` in the app, with orchestra's loop, tools,
 sessions, and sandbox): `new_conversation()`.

@@ -56,18 +56,20 @@ class Reply:
 
 def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float | None = None,
          max_tokens: int | None = None, tools: list[dict] | None = None, metadata: dict | None = None,
-         parent: str | None = None, session: str | None = None, ephemeral: bool = False) -> Reply:
+         parent: str | None = None, session: str | None = None, symphony: str | None = None,
+         ephemeral: bool = False) -> Reply:
     """Send `messages` to `model`, record the call under `app`, and return the reply.
 
     `metadata` is yours: any JSON-storable dict, kept with the record and never read here.
-    `parent`/`session` link the record to whatever caused it (records.py).
+    `parent`/`session` link the record to whatever caused it, and `symphony` names the symphony
+    it was made for (records.py).
 
     A failed call is recorded too, with its error, and then raised.
 
     `ephemeral=True`: nothing is recorded, not even a failure; everything else is the same
     (the app and metadata are still checked, so a mistake fails the same way either way).
     """
-    record = records.start("chat", app=app, metadata=metadata, parent=parent, session=session)
+    record = records.start("chat", app=app, metadata=metadata, parent=parent, session=session, symphony=symphony)
     # Exactly what's sent, and recorded as such. Unset options are left out, so the server's defaults apply.
     request = {"model": model, "messages": list(messages)}
     if temperature is not None:

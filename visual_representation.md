@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-22, a symphony lists any number of agents (section 13)
+**Last updated:** 2026-11-22, records can name their symphony (format version 2)
 
 ---
 
@@ -401,8 +401,8 @@ flowchart LR
 - **One record = one model call,** holding the full request (exactly what was sent), so each
   record is a complete example on its own: for tracking now, for training later.
 - **`records.py` owns the format** and is the only code that writes it. Every record has
-  the same envelope (`v`, `id`, `parent`, `session`, `app`, `kind`, `time`, `seconds`,
-  `error`, `metadata`, `orchestra`). `kind: "chat"` adds `request`, `response`, `usage`;
+  the same envelope (`v`, `id`, `parent`, `session`, `symphony`, `app`, `kind`, `time`, `seconds`,
+  `error`, `metadata`, `orchestra`). Format version 2 added `symphony`. `kind: "chat"` adds `request`, `response`, `usage`;
   `kind: "tool"` (written by the agent loop) adds `tool_call_id`, `approval` (auto-allow /
   auto-deny / human-allow / human-deny, or null if never asked), and `result`, with the
   model call that asked for it as its `parent`.
