@@ -49,7 +49,7 @@ they're kept working, not extended, until an app needs them.
 | R27 | Content can be **static**: files in `content/static/` that agents can read but never change (only the app writes them), e.g. rules or source documents. | ✅ refused by the file tools and by bash's sandbox, whichever path reaches it (an unsandboxed bash can write it: that's what unsandboxed means) |
 | R28 | A symphony session's **scratch** folder is temporary: drafts and work that shouldn't last. It isn't part of the symphony's content, and it's deleted when the app ends the session (`conv.end()`). | ✅ |
 | R20 | Every symphony has a **`CONDUCTOR.md`**: the guide to how the symphony works and what it contains. The app writes the first version when the symphony is created; agents keep it current as content changes. It's loaded into every session, so it stays short. | 🟡 written at creation and loaded into every session; agents keeping it current needs content tools (step 5) |
-| R18 | A symphony is **not self-contained**: **links** point to things that live outside orchestra (a project folder, a file, a message thread) instead of copying them in. Agents open links with tools. Each kind of link has a reader, and new kinds are added the way tools are. (A coding project is a symphony with a link to its folder: R9's workspace is a link.) | ⬜ |
+| R18 | A symphony is **not self-contained**: **links** point to things that live outside orchestra (a project folder, a file, a message thread) instead of copying them in. Agents open links with tools. Each kind of link has a reader, and new kinds are added the way tools are. (A coding project is a symphony with a link to its folder: R9's workspace is a link.) | 🟡 stored and listed (`add_link`, kinds `folder` and `file`); agents opening them not yet |
 | R21 | When a session starts, the agent gets `CONDUCTOR.md` in full, plus a list of the symphony's files, links, and past sessions. It opens anything else itself; past conversations can be opened, but aren't loaded automatically. | 🟡 `Symphony.overview()`, pinned into each new session; links not yet, opening things needs steps 5 and 6 |
 | R22 | A symphony lists **the agents its sessions use: any number**, and can add more later. Each session runs one of them, chosen when it starts (a chaos night: a planner and a builder; a coding project: a builder and a reviewer). Agents are referred to **by name**, so where their definitions come from can change (R26) without changing symphonies. | ✅ `new_conversation(agent, symphony=...)`; an agent it doesn't list is refused |
 | R23 | **One session at a time** per symphony (for now). | ⬜ |
@@ -184,7 +184,8 @@ One commit each; each leaves everything working.
    its overview explains them. 5b-ii ✅: bash reaches them too, as `$CONTENT` etc.; the sandbox lets it
    write content/ and scratch, never static/ or other sessions. In both, the most specific folder decides.
    5c ✅: `conv.end()` deletes a symphony session's scratch (Q16).
-6. **Links** (R18): link kinds with readers, added like tools; folder and file first.
+6. **Links** (R18). 6a ✅: links stored in `symphony.json`, checked when added, listed in the overview;
+   kinds `folder` and `file` (`links.py`). 6b: agents open them. 6c: apps add their own kinds.
 7. **One session at a time** (R23).
 8. **Ephemeral sessions in a symphony** (R25).
 

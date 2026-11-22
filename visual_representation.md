@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-22, `conv.end()` deletes a symphony session's scratch (section 13)
+**Last updated:** 2026-11-22, a symphony's links: stored and listed (section 13)
 
 ---
 
@@ -539,7 +539,7 @@ in small steps (requirements.md, "Symphony build steps").
 
 ```text
 ~/.orchestra/<app>/symphonies/<name>/
-  symphony.json      name, app, agents (any number; each session runs one), created
+  symphony.json      name, app, agents (any number; each session runs one), links, created
   content/           the symphony's own files: deleted with it
     CONDUCTOR.md     the guide to how it works and what it holds: written by the app,
                      kept current by agents, loaded into every session
@@ -559,6 +559,9 @@ in small steps (requirements.md, "Symphony build steps").
   `CONDUCTOR.md` in full, its other files listed (not opened), and its past sessions with each one's
   agent and start time. Fixed when the session starts, like the prompt, so a change reaches the next
   session. Long lists are cut to the first 100 files and the latest 20 sessions.
+- **Links** point to things outside orchestra: `add_link(name, kind, target, writable=False)`. A kind
+  (`links.py`) says what a target is and how it's read: `folder` and `file` to start. The overview
+  lists them. (Agents open them in step 6b.)
 - **What its file tools see:** named folders, and every path starts with one's name
   (`symphony.FOLDERS`, the one definition):
 

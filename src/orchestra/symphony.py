@@ -5,16 +5,16 @@ orchestra doesn't know what one is *for* (a contact, a project, a night of build
 On disk:
 
     ~/.orchestra/<app>/symphonies/<name>/
-        symphony.json      name, app, agents (the ones its sessions may run, by name), created
+        symphony.json      name, app, agents (the ones its sessions may run, by name), links, created
         content/           the symphony's own files: last as long as it does, deleted with it
             CONDUCTOR.md   the guide to how this symphony works and what it holds; written by
                            the app at creation, kept current by agents, loaded into every session
             static/        files agents can read but never change; only the app writes them (R27)
         sessions/<id>/     its sessions: the same as any session (session.py), just kept here
 
-This module owns that layout and symphony.json's format. It reads and writes files only:
-starting a session in a symphony is the orchestrator's (new_conversation(symphony=...)).
-Tools and links come in later steps.
+This module owns that layout and symphony.json's format, links included. It reads and
+writes files only: starting a session in a symphony is the orchestrator's
+(new_conversation(symphony=...)), and what each kind of link is, is links.py's.
 """
 
 import json
@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 
 from orchestra import records
+from orchestra.links import LinkKind
 from orchestra.session import describe_id
 from orchestra.tools.base import folder_variable
 
@@ -106,12 +107,42 @@ class Symphony:
             "Bash, if you have it, runs in scratch/; each folder's path is in a variable named after it: "
             + ", ".join(f"${folder_variable(name)}" for name, _, _ in FOLDERS) + ".",
             "",
+            "### Its links (things outside orchestra it points to)",
+            *(_link_line(link) for link in self.links),
+            *([] if self.links else ["(none yet)"]),
+            "",
             "### Its other files (in content/)",
             *_listed(files, MAX_LISTED_FILES, "file", newest_last=False),
             "",
             "### Its past sessions (oldest first)",
             *_listed(sessions, MAX_LISTED_SESSIONS, "earlier session", newest_last=True),
         ])
+
+    @property
+    def links(self) -> list[dict]:
+        """Its links to things outside orchestra (R18): {"name", "kind", "target", "writable"} each,
+        in the order they were added. (Symphonies from before links have none.)"""
+        return [dict(link) for link in self.meta.get("links", [])]
+
+    def add_link(self, name: str, kind: LinkKind, target: str, *, writable: bool = False) -> None:
+        """Point this symphony at `target`, a `kind` of thing outside orchestra (links.py), called
+        `name` from now on. `writable`: a folder link its agents may change, like a coding
+        project's folder; every other link is read-only.
+
+        Everything is checked before anything is saved: the name (not a folder's, not another
+        link's, not one whose shell variable another already has) and the target (kind.check).
+        """
+        records.check_name(name, "link name", "jewels")
+        taken = {folder for folder, _, _ in FOLDERS} | {link["name"] for link in self.links}
+        if name in taken:
+            raise ValueError(f"{name!r} is already a folder or link of symphony {self.name!r}")
+        if folder_variable(name) in {folder_variable(other) for other in taken}:
+            raise ValueError(f"{name!r} would share its shell variable ${folder_variable(name)} with another link or folder")
+        if writable and not kind.folder:
+            raise ValueError(f"only a folder link can be writable, and {kind.name!r} isn't one")
+        link = {"name": name, "kind": kind.name, "target": kind.check(target), "writable": writable}
+        self.meta["links"] = [*self.links, link]
+        self._save_meta()
 
     def add_agent(self, agent: str) -> None:
         """Let this symphony's sessions run `agent` too. Adding one that's already there does nothing."""
@@ -163,7 +194,7 @@ class Symphony:
         folder = symphonies_dir(app) / name
         folder.mkdir(parents=True)  # no exist_ok: one name, one symphony
         meta = {"name": name, "app": app, "agents": list(dict.fromkeys(agents)),  # in order, without repeats
-                "created": datetime.now().isoformat(timespec="seconds")}
+                "links": [], "created": datetime.now().isoformat(timespec="seconds")}
         (folder / CONTENT_DIR / STATIC_DIR).mkdir(parents=True)
         (folder / CONTENT_DIR / CONDUCTOR).write_text(conductor)
         symphony = cls(folder, meta)
@@ -186,6 +217,12 @@ class Symphony:
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(self.meta, indent=2, ensure_ascii=False))
         os.replace(tmp, path)
+
+
+def _link_line(link: dict) -> str:
+    """One link in the overview: what it is, and whether the agent may change it."""
+    access = "read and change" if link["writable"] else "read only"
+    return f"- {link['name']}: {link['kind']} {link['target']} ({access})"
 
 
 def _listed(names: list[str], limit: int, noun: str, newest_last: bool) -> list[str]:

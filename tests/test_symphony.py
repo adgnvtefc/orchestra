@@ -200,3 +200,68 @@ class TestFolders:
     def test_only_content_and_scratch_are_writable(self):
         from orchestra.symphony import FOLDERS
         assert {name for name, writable, _ in FOLDERS if writable} == {"content", "scratch"}
+
+
+class TestLinks:
+    """A symphony's links to things outside orchestra (R18): stored, checked, listed."""
+
+    def test_none_at_first(self):
+        assert make().links == []
+
+    def test_added_links_are_stored_in_order(self, tmp_path):
+        from orchestra.links import FILE, FOLDER
+        (tmp_path / "jewels").mkdir()
+        (tmp_path / "notes.md").write_text("n")
+        symphony = make()
+        symphony.add_link("jewels", FOLDER, str(tmp_path / "jewels"), writable=True)
+        symphony.add_link("notes", FILE, str(tmp_path / "notes.md"))
+        assert Symphony.open("contact-a", app="textbot").links == [
+            {"name": "jewels", "kind": "folder", "target": str((tmp_path / "jewels").resolve()), "writable": True},
+            {"name": "notes", "kind": "file", "target": str((tmp_path / "notes.md").resolve()), "writable": False}]
+
+    def test_an_apps_own_kind(self):
+        from orchestra.links import LinkKind
+        thread = LinkKind("imessage", check=lambda target: target.strip(), read=lambda target: "")
+        symphony = make()
+        symphony.add_link("thread", thread, " chat-42 ")
+        assert symphony.links == [{"name": "thread", "kind": "imessage", "target": "chat-42", "writable": False}]
+
+    @pytest.mark.parametrize("name, error", [
+        ("content", "already a folder or link"), ("scratch", "already a folder or link"), ("../x", "link name must be"),
+        ("jewels", "already a folder or link"), ("Jewels", "share its shell variable $JEWELS"),
+    ])
+    def test_a_name_that_would_clash_is_refused(self, tmp_path, name, error):
+        from orchestra.links import FOLDER
+        symphony = make()
+        symphony.add_link("jewels", FOLDER, str(tmp_path))
+        with pytest.raises(ValueError, match=error.replace("$", r"\$")):
+            symphony.add_link(name, FOLDER, str(tmp_path))
+        assert len(Symphony.open("contact-a", app="textbot").links) == 1
+
+    def test_a_bad_target_is_refused_before_saving(self, tmp_path):
+        from orchestra.links import FOLDER
+        symphony = make()
+        with pytest.raises(ValueError, match="isn't a folder"):
+            symphony.add_link("gone", FOLDER, str(tmp_path / "nope"))
+        assert Symphony.open("contact-a", app="textbot").links == []
+
+    def test_only_a_folder_link_can_be_writable(self, tmp_path):
+        from orchestra.links import FILE
+        (tmp_path / "f.md").write_text("x")
+        with pytest.raises(ValueError, match="only a folder link can be writable"):
+            make().add_link("f", FILE, str(tmp_path / "f.md"), writable=True)
+
+    def test_the_overview_lists_them(self, tmp_path):
+        from orchestra.links import FILE, FOLDER
+        (tmp_path / "notes.md").write_text("n")
+        symphony = make()
+        symphony.add_link("jewels", FOLDER, str(tmp_path), writable=True)
+        symphony.add_link("notes", FILE, str(tmp_path / "notes.md"))
+        text = symphony.overview()
+        assert f"- jewels: folder {tmp_path.resolve()} (read and change)" in text
+        assert f"- notes: file {(tmp_path / 'notes.md').resolve()} (read only)" in text
+
+    def test_a_symphony_from_before_links_has_none(self):
+        symphony = make()
+        del symphony.meta["links"]
+        assert symphony.links == [] and "### Its links" in symphony.overview()
