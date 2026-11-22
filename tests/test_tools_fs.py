@@ -137,3 +137,53 @@ class TestWriteFile:
         with pytest.raises(PermissionError):
             write_file(ctx, "../newdir/x.txt", "pwned")
         assert not (workspace.parent / "newdir").exists()
+
+
+class TestNamedFolders:
+    """With ToolContext.folders (a symphony session's), every path starts with a folder's name."""
+
+    @pytest.fixture
+    def fctx(self, tmp_path):
+        from orchestra.sandbox import Unsandboxed
+        from orchestra.tools.base import Folder, ToolContext
+        content = tmp_path.resolve() / "symphony" / "content"
+        (content / "static").mkdir(parents=True)
+        (content / "plan.md").write_text("the plan")
+        (content / "static" / "rules.md").write_text("the rules")
+        scratch = tmp_path.resolve() / "scratch"
+        scratch.mkdir()
+        folders = (Folder("content", content, writable=True), Folder("static", content / "static", writable=False),
+                   Folder("scratch", scratch, writable=True))
+        return ToolContext(workspace=scratch, sandbox=Unsandboxed(), folders=folders)
+
+    def test_a_path_starts_with_a_folders_name(self, fctx):
+        assert read_file(fctx, "content/plan.md") == "the plan"
+        assert read_file(fctx, "static/rules.md") == "the rules"
+        assert read_file(fctx, "./content/plan.md") == "the plan"
+
+    def test_writing_a_writable_folder(self, fctx):
+        write_file(fctx, "content/notes/day1.md", "hi")
+        write_file(fctx, "scratch/draft.md", "draft")
+        assert read_file(fctx, "content/notes/day1.md") == "hi"
+        assert (fctx.workspace / "draft.md").read_text() == "draft"
+
+    @pytest.mark.parametrize("path", ["static/rules.md", "static/new.md", "content/static/rules.md", "content/static/new.md",
+                                      "content/x/../static/rules.md"])
+    def test_a_read_only_folder_cant_be_written_whichever_name_reaches_it(self, fctx, path):
+        with pytest.raises(PermissionError, match="static/, which is read-only"):
+            write_file(fctx, path, "changed")
+        assert read_file(fctx, "static/rules.md") == "the rules"
+
+    @pytest.mark.parametrize("path", ["plan.md", "nowhere/plan.md", "/etc/passwd", "", "../content/plan.md"])
+    def test_a_path_without_a_folder_name_is_refused(self, fctx, path):
+        with pytest.raises(PermissionError, match=r"doesn't start with one of your folders: content/, static/, scratch/"):
+            read_file(fctx, path)
+
+    @pytest.mark.parametrize("path", ["content/../../secret", "scratch/../symphony/content/plan.md", "static/../../../x"])
+    def test_a_path_cant_climb_out_of_its_folder(self, fctx, path):
+        with pytest.raises(PermissionError, match="is outside"):
+            read_file(fctx, path)
+
+    def test_without_folders_nothing_changes(self, ctx, workspace):
+        (workspace / "a.txt").write_text("plain")
+        assert read_file(ctx, "a.txt") == "plain"

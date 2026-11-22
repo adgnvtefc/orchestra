@@ -1,22 +1,46 @@
-"""Filesystem tools. All paths are relative to the workspace and can't escape it."""
+"""Filesystem tools. Paths can't escape the folders they're given.
+
+Without named folders (ToolContext.folders), every path is relative to the workspace. With
+them (a symphony session's), every path starts with a folder's name: "content/plan.md".
+"""
 
 from pathlib import Path
 
 from orchestra.tools.base import Tool, ToolContext, truncate
 
 
-def _resolve(ctx: ToolContext, path: str) -> Path:
-    """Turn a model-supplied path into an absolute path inside the workspace, or raise.
+def _resolve(ctx: ToolContext, path: str, *, write: bool = False) -> Path:
+    """Turn a model-supplied path into an absolute path inside its folder, or raise.
 
     resolve() collapses ".." and follows symlinks *before* the check, so
-    "../../.ssh/id_rsa" and "link_to_home/.ssh" are both caught. The workspace is
-    resolved too, so a workspace reached through a symlink (macOS: /var -> /private/var)
+    "../../.ssh/id_rsa" and "link_to_home/.ssh" are both caught. The folder is
+    resolved too, so a folder reached through a symlink (macOS: /var -> /private/var)
     still contains its own files.
+
+    `write`: the path is about to be written, so it must not land in a read-only folder,
+    whichever folder's name it came through ("content/static/x" when static/ is read-only).
     """
-    workspace = ctx.workspace.resolve()
-    full = (workspace / path).resolve()
-    if not full.is_relative_to(workspace):
-        raise PermissionError(f"Path {path!r} is outside the workspace. Use paths relative to the workspace.")
+    if not ctx.folders:
+        return _inside(ctx.workspace, path, path, "the workspace", "Use paths relative to the workspace.")
+    names = ", ".join(f"{f.name}/" for f in ctx.folders)
+    name, _, rest = path.removeprefix("./").partition("/")  # "./content/x" is "content/x"
+    folder = next((f for f in ctx.folders if f.name == name), None)
+    if folder is None:
+        raise PermissionError(f"Path {path!r} doesn't start with one of your folders: {names}")
+    full = _inside(folder.path, rest, path, f"{name}/", f"Your folders: {names}")
+    if write:
+        for other in ctx.folders:
+            if not other.writable and full.is_relative_to(other.path.resolve()):
+                raise PermissionError(f"Path {path!r} is in {other.name}/, which is read-only.")
+    return full
+
+
+def _inside(root: Path, relative: str, asked: str, where: str, hint: str) -> Path:
+    """root/relative, resolved, if it stays inside root; PermissionError naming `asked` otherwise."""
+    root = root.resolve()
+    full = (root / relative).resolve()
+    if not full.is_relative_to(root):
+        raise PermissionError(f"Path {asked!r} is outside {where}. {hint}")
     return full
 
 
@@ -40,7 +64,7 @@ def write_file(ctx: ToolContext, path: str, content: str) -> str:
 
     Same path rule as read_file. Return a short confirmation the model can read.
     """
-    full = _resolve(ctx, path)
+    full = _resolve(ctx, path, write=True)
     full.parent.mkdir(parents=True, exist_ok=True)
     full.write_text(content)
     return f"Wrote {len(content)} characters to {path}."

@@ -51,6 +51,17 @@ def command_env(variables: dict[str, str]) -> dict[str, str]:
 
 
 @dataclass(frozen=True)
+class Folder:
+    """A folder tools reach by name: with folders, a path like "content/plan.md" means plan.md
+    in the folder named "content". A read-only folder can be read but never written, even
+    through another folder that contains it (static/ inside content/)."""
+
+    name: str
+    path: Path
+    writable: bool
+
+
+@dataclass(frozen=True)
 class ToolContext:
     """What a tool call runs *in*, as opposed to what it was asked to do (the arguments).
 
@@ -63,6 +74,9 @@ class ToolContext:
     # which one, so nothing ends up unsandboxed by forgetting. (Unsandboxed() is a choice.)
     sandbox: Seatbelt | Unsandboxed
     env: dict[str, str] = field(default_factory=dict)  # extra variables from the session's environment
+    # Named folders (a symphony session's). Empty: every path is relative to the workspace, as
+    # always. Given: every path starts with one of these folders' names (fs.py).
+    folders: tuple[Folder, ...] = ()
 
     def command_env(self) -> dict[str, str]:
         """The environment shell commands run with: see command_env()."""

@@ -177,7 +177,8 @@ One commit each; each leaves everything working.
 4. ✅ **What a session starts with** (R21): `CONDUCTOR.md` plus the list of files, links, and past sessions.
 5. **Content tools** (R19, R27, R28): a symphony session's tools see named folders: `content/`
    (read and change), `static/` (read only), `sessions/` (past sessions, read only), and `scratch/`
-   (temporary). 5a: tools learn named folders. 5b: symphony sessions get these four.
+   (temporary). 5a ✅: tools learn named folders (`Folder`; a write into a read-only folder is refused
+   whichever name reaches it). 5b: symphony sessions get these four.
 6. **Links** (R18): link kinds with readers, added like tools; folder and file first.
 7. **One session at a time** (R23).
 8. **Ephemeral sessions in a symphony** (R25).
