@@ -80,6 +80,12 @@ class Conversation:
         """After a turn was interrupted: make the history valid to send again."""
         self.session.repair()
 
+    def end(self) -> None:
+        """The app is done with this session. In a symphony, its scratch folder is deleted (R28):
+        drafts don't outlast the session. Everything else stays, and it can still be resumed,
+        with an empty scratch. Outside a symphony there's nothing to clear yet."""
+        self.session.clear_scratch()
+
 
 def new_conversation(
     agent_name: str = "base",

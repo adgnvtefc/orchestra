@@ -20,6 +20,7 @@ This module only reads and writes files. It knows nothing about models or tools.
 
 import json
 import os
+import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -212,6 +213,15 @@ class Session:
         self._messages.append(message)
         with (self.dir / MESSAGES_FILE).open("a") as file:
             file.write(json.dumps(message, ensure_ascii=False, default=str) + "\n")
+
+    def clear_scratch(self) -> bool:
+        """Delete a symphony session's scratch folder (R28): its own workspace/, never a folder it
+        was given. The conversation and trace stay. Returns whether anything was deleted."""
+        own = self.dir / "workspace"
+        if not self.symphony or self.workspace.resolve() != own.resolve() or not own.exists():
+            return False
+        shutil.rmtree(own)
+        return True
 
     def _save_meta(self) -> None:
         # Write a temp file, then rename it into place. A rename is atomic: a crash leaves

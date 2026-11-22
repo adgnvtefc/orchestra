@@ -678,3 +678,58 @@ class TestSymphonyFolders:
     def test_outside_a_symphony_there_are_no_folders(self, night, monkeypatch):
         use_model(monkeypatch, FakeClient([]))
         assert orchestrator.new_conversation("builder", app="chaos").toolset.context.folders == ()
+
+
+class TestEnd:
+    """Conversation.end(): a symphony session's scratch is deleted (R28); nothing else is."""
+
+    @pytest.fixture
+    def night(self, agents_dir):
+        from orchestra.symphony import Symphony
+        write_agent(agents_dir, "builder", tools=["write_file"])
+        return Symphony.create("night-1", app="chaos", agents=["builder"], conductor="# Night 1\n")
+
+    def test_deletes_the_scratch_and_keeps_the_rest(self, night, monkeypatch):
+        use_model(monkeypatch, FakeClient([reply(tool_calls=[call("write_file", {"path": "content/plan.md", "content": "p"})]),
+                                           reply(tool_calls=[call("write_file", {"path": "scratch/draft.md", "content": "d"})]),
+                                           reply("done")]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night)
+        conv.turn("plan and draft")
+        assert (conv.session.workspace / "draft.md").exists()
+        conv.end()
+        assert not conv.session.workspace.exists()
+        assert (night.content_dir / "plan.md").read_text() == "p"  # content is the symphony's: kept
+        assert (conv.session.dir / "messages.jsonl").exists() and conv.session.trace_path.exists()
+
+    def test_an_ended_session_can_be_resumed_with_an_empty_scratch(self, night, monkeypatch):
+        use_model(monkeypatch, FakeClient([reply("one")]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night)
+        conv.turn("t")
+        conv.end()
+        use_model(monkeypatch, FakeClient([reply(tool_calls=[call("write_file", {"path": "scratch/again.md", "content": "a"})]),
+                                           reply("ok")]))
+        again = orchestrator.resume_conversation(conv.session.id)
+        again.turn("draft again")
+        assert (again.session.workspace / "again.md").read_text() == "a"
+
+    def test_ending_twice_is_fine(self, night, monkeypatch):
+        use_model(monkeypatch, FakeClient([]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night)
+        conv.end()
+        conv.end()
+        assert not conv.session.workspace.exists()
+
+    def test_outside_a_symphony_nothing_is_deleted(self, night, monkeypatch):
+        use_model(monkeypatch, FakeClient([]))
+        conv = orchestrator.new_conversation("builder", app="chaos")
+        conv.end()
+        assert conv.session.workspace.is_dir()
+
+    def test_a_folder_it_was_given_is_never_deleted(self, night, monkeypatch, tmp_path):
+        project = tmp_path / "real-project"
+        project.mkdir()
+        (project / "keep.txt").write_text("mine")
+        use_model(monkeypatch, FakeClient([]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night, workspace=project)
+        conv.end()
+        assert (project / "keep.txt").read_text() == "mine"

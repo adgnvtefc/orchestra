@@ -108,7 +108,10 @@ night.content_dir           # the symphony's own files; CONDUCTOR.md is the guid
 ```
 
 Each session runs one of the symphony's agents (`night.add_agent(...)` adds more), is kept in
-the symphony's folder, and its records name the symphony.
+the symphony's folder, and its records name the symphony. Its tools see the symphony's folders
+by name: `content/` (read and change), `static/` (read only; the app writes `night.static_dir`),
+`sessions/` (past sessions, read only), and `scratch/` (temporary). Call `conv.end()` when the
+session is done: that deletes its scratch.
 
 ## 4. What `metadata` is for
 
