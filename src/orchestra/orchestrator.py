@@ -71,6 +71,13 @@ class Conversation:
         progress: the same events the trace file gets, plus the details the trace only
         references (a tool_run event also carries the tool's name, arguments, and result).
         """
+        # A symphony's sessions take turns: this waits while another of its sessions runs one (R23).
+        if self.session.symphony:
+            with Symphony.open(self.session.symphony, app=self.session.app).turn_lock():
+                return self._turn(task, on_event)
+        return self._turn(task, on_event)
+
+    def _turn(self, task: str, on_event: Callable[[dict], None] | None) -> TurnResult:
         # appends this turn to the session's trace: sessions/<id>/trace.jsonl
         listeners = [on_event] if on_event else []
         with Tracer(self.session.trace_path, listeners, turn=self.session.next_turn) as tracer:

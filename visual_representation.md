@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-22, apps add their own kinds of link, the way they add tools (section 13)
+**Last updated:** 2026-11-22, a symphony's sessions take turns: one runs at a time (section 13)
 
 ---
 
@@ -545,6 +545,7 @@ in small steps (requirements.md, "Symphony build steps").
                      kept current by agents, loaded into every session
     static/          files agents can read but never change (only the app writes them)
   sessions/<id>/     its sessions, each running one of its agents; resumed by id like any session
+  .lock              held while one of its sessions runs a turn: the next one waits
 ```
 
 - `Symphony.create(name, app=, agents=[...], conductor=)` makes one; `Symphony.open(name, app=)` reopens it;

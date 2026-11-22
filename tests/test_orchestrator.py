@@ -824,3 +824,58 @@ class TestSymphonyLinks:
     def test_the_overview_says_how_to_open_them(self, night, monkeypatch):
         conv, _ = self.conv(night, monkeypatch, [])
         assert "Open any of them with open_link" in conv.session.messages[0]["content"]
+
+
+class TestOneTurnAtATime:
+    """R23: a symphony's sessions take turns; a second turn waits for the first."""
+
+    @pytest.fixture
+    def night(self, agents_dir):
+        from orchestra.symphony import Symphony
+        write_agent(agents_dir, "a")
+        write_agent(agents_dir, "b")
+        return Symphony.create("night-1", app="chaos", agents=["a", "b"], conductor="# Night 1\n")
+
+    def test_a_second_turn_waits_for_the_first(self, night, monkeypatch):
+        import threading
+        import time
+        order, started, release = [], threading.Event(), threading.Event()
+
+        def run_agent(task, session, config, toolset, tracer):
+            order.append(f"start {task}")
+            if task == "first":
+                started.set()
+                release.wait(5)
+            order.append(f"end {task}")
+            return "ok"
+
+        use_model(monkeypatch, FakeClient([]))
+        monkeypatch.setattr(orchestrator, "run_agent", run_agent)
+        first = orchestrator.new_conversation("a", app="chaos", symphony=night)
+        second = orchestrator.new_conversation("b", app="chaos", symphony=night)
+        one = threading.Thread(target=first.turn, args=("first",))
+        one.start()
+        assert started.wait(5)
+        two = threading.Thread(target=second.turn, args=("second",))
+        two.start()
+        time.sleep(0.3)
+        assert order == ["start first"]  # the second is waiting
+        release.set()
+        one.join(5)
+        two.join(5)
+        assert order == ["start first", "end first", "start second", "end second"]
+
+    def test_the_lock_is_released_when_a_turn_fails(self, night, monkeypatch):
+        use_model(monkeypatch, FakeClient([ConnectionError("server gone"), reply("ok")]))
+        conv = orchestrator.new_conversation("a", app="chaos", symphony=night)
+        with pytest.raises(ConnectionError):
+            conv.turn("t")
+        assert conv.turn("again").answer == "ok"  # would wait forever if the lock were still held
+
+    def test_other_symphonies_and_plain_sessions_dont_wait(self, night, monkeypatch):
+        from orchestra.symphony import Symphony
+        other = Symphony.create("night-2", app="chaos", agents=["a"], conductor="# Night 2\n")
+        use_model(monkeypatch, FakeClient(always(lambda: reply("ok"))))
+        with night.turn_lock():  # night-1 is busy
+            assert orchestrator.new_conversation("a", app="chaos", symphony=other).turn("t").answer == "ok"
+            assert orchestrator.new_conversation("a", app="chaos").turn("t").answer == "ok"

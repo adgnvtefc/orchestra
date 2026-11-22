@@ -52,7 +52,7 @@ they're kept working, not extended, until an app needs them.
 | R18 | A symphony is **not self-contained**: **links** point to things that live outside orchestra (a project folder, a file, a message thread) instead of copying them in. Agents open links with tools. Each kind of link has a reader, and new kinds are added the way tools are. (A coding project is a symphony with a link to its folder: R9's workspace is a link.) | ✅ stored, listed, and opened: `open_link` for any kind, and a folder link is a named folder too (writable only if the link says so); an app adds kinds in `tools.py` (`LINK_KINDS`) |
 | R21 | When a session starts, the agent gets `CONDUCTOR.md` in full, plus a list of the symphony's files, links, and past sessions. It opens anything else itself; past conversations can be opened, but aren't loaded automatically. | 🟡 `Symphony.overview()`, pinned into each new session; links not yet, opening things needs steps 5 and 6 |
 | R22 | A symphony lists **the agents its sessions use: any number**, and can add more later. Each session runs one of them, chosen when it starts (a chaos night: a planner and a builder; a coding project: a builder and a reviewer). Agents are referred to **by name**, so where their definitions come from can change (R26) without changing symphonies. | ✅ `new_conversation(agent, symphony=...)`; an agent it doesn't list is refused |
-| R23 | **One session at a time** per symphony (for now). | ⬜ |
+| R23 | **One session at a time** per symphony (for now): one of its sessions runs a turn at a time, and another's turn waits until it's done. | ✅ a file lock per turn (`turn_lock`); the system releases it if a process dies |
 | R24 | Every model call and tool run in a symphony's sessions is recorded with the symphony's name. | ✅ records have a `symphony` field (format v2); a symphony's sessions fill it in for every model call and tool run |
 | R25 | An **ephemeral session** in a symphony can read everything and change nothing, and records nothing (R5). | ⬜ |
 
@@ -188,7 +188,7 @@ One commit each; each leaves everything working.
    kinds `folder` and `file` (`links.py`). 6b ✅: agents open them (`open_link`; folder links are named
    folders for the file tools and bash). 6c ✅: apps add their own kinds, like tools (`LINK_KINDS` in
    `tools.py`, or `Project.at(..., extra_link_kinds=)`).
-7. **One session at a time** (R23).
+7. ✅ **One session at a time** (R23): per turn, so a session the app never ends can't block the symphony.
 8. **Ephemeral sessions in a symphony** (R25).
 
 ## Open questions

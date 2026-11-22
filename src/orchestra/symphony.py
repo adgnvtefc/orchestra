@@ -11,14 +11,18 @@ On disk:
                            the app at creation, kept current by agents, loaded into every session
             static/        files agents can read but never change; only the app writes them (R27)
         sessions/<id>/     its sessions: the same as any session (session.py), just kept here
+        .lock              held by whichever of its sessions is running a turn (R23)
 
 This module owns that layout and symphony.json's format, links included. It reads and
 writes files only: starting a session in a symphony is the orchestrator's
 (new_conversation(symphony=...)), and what each kind of link is, is links.py's.
 """
 
+import fcntl
 import json
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -31,6 +35,7 @@ SYMPHONY_FILE = "symphony.json"
 CONTENT_DIR = "content"
 CONDUCTOR = "CONDUCTOR.md"
 SESSIONS_DIR = "sessions"
+LOCK_FILE = ".lock"
 STATIC_DIR = "static"  # inside content/
 
 # What a symphony session's file tools see, by name (R19, R21, R27, R28): (name, writable, what it is).
@@ -144,6 +149,16 @@ class Symphony:
         link = {"name": name, "kind": kind.name, "target": kind.check(target), "writable": writable}
         self.meta["links"] = [*self.links, link]
         self._save_meta()
+
+    @contextmanager
+    def turn_lock(self) -> Iterator[None]:
+        """Held while one of its sessions runs a turn, so only one runs at a time (R23); another
+        session's turn waits here until it's free. A file lock: if the process dies, the system
+        releases it, so a crash never leaves the symphony locked. Works across threads too:
+        each call opens the file anew."""
+        with (self.folder / LOCK_FILE).open("a") as file:
+            fcntl.flock(file, fcntl.LOCK_EX)  # waits; released when the file closes
+            yield
 
     def add_agent(self, agent: str) -> None:
         """Let this symphony's sessions run `agent` too. Adding one that's already there does nothing."""
