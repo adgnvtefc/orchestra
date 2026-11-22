@@ -3,6 +3,7 @@ nothing here starts a session, calls a model or changes a file.
 
     GET /                 every app with its totals
     GET /<app>            the app's totals and its latest calls (add ?all for every one)
+    GET /<app>/calls/<id> one record opened: what was sent and what came back, or a tool run's result
     GET /health           "ok" (for monitor-hub)
 
 It shows every prompt and answer, so it listens on 127.0.0.1 only (this Mac) and answers only
@@ -49,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, html)
 
     def _page(self, path: str, query: str, apps: list[str]) -> str:
-        """The page at `path`. One part: an app. (More are added as their pages are built.)"""
+        """The page at `path`: its parts say which (see the module docstring)."""
         parts = [unquote(part) for part in path.split("/") if part]
         if not parts:
             return pages.home([(app, records.summarize(records.read(app))) for app in apps])
@@ -58,7 +59,17 @@ class Handler(BaseHTTPRequestHandler):
             raise NotFound(f"There's no app called {app!r} with records.")
         if len(parts) == 1:
             return self._calls(app, apps, everything="all" in query.split("&"))
+        if len(parts) == 3 and parts[1] == "calls":
+            return self._call(app, apps, parts[2])
         raise NotFound(f"There's no page at {path}.")
+
+    def _call(self, app: str, apps: list[str], record_id: str) -> str:
+        record = records.find(record_id)
+        if record is None or record["app"] != app:
+            raise NotFound(f"{app} has no record {record_id!r}.")
+        parent = records.find(record["parent"]) if record["parent"] else None
+        ran = records.tool_call(record, parent) if record["kind"] == "tool" else None
+        return pages.call(app, apps, record, records.outcome(record), parent, ran)
 
     def _calls(self, app: str, apps: list[str], everything: bool) -> str:
         every = list(records.read(app))

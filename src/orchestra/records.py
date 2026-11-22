@@ -30,7 +30,7 @@ its log, by day:
     ~/.orchestra/<app>/log/2026-10-24.jsonl
     ~/.orchestra/<app>/sessions/            (orchestrator.py)
 
-Reading them back is here too (apps, read, find, summarize, asked, outcome), so this stays the one module
+Reading them back is here too (apps, read, find, summarize, asked, outcome, tool_call), so this stays the one module
 that knows what a record's fields are.
 """
 
@@ -212,6 +212,16 @@ def outcome(record: dict) -> str:
     if record["kind"] == "chat" and (record.get("response") or {}).get("finish_reason") == "length":
         return "cut off"
     return "ok"
+
+
+def tool_call(record: dict, parent: dict | None) -> dict | None:
+    """The call a tool record ran, as the model wrote it: {"name", "arguments"} (arguments is a
+    JSON string). A tool record doesn't hold it: its `parent`, the chat record that asked for the
+    run, does. None if `parent` isn't given or doesn't hold this call."""
+    for call in ((parent or {}).get("response") or {}).get("tool_calls") or []:
+        if call.get("id") == record.get("tool_call_id"):
+            return {"name": call["function"]["name"], "arguments": call["function"]["arguments"]}
+    return None
 
 
 def _read_file(path: Path) -> Iterator[dict]:

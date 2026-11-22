@@ -215,3 +215,13 @@ class TestAskedAndOutcome:
         assert records.outcome(chat_record(error="TimeoutError: slow", response=None)) == "error"
         tool = {**records.start("tool", app="jewels"), "seconds": 0.1}
         assert records.outcome(tool) == "ok"
+
+    def test_tool_call_is_found_in_the_parent(self):
+        parent = chat_record(response={"finish_reason": "tool_calls", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "bash", "arguments": '{"command": "ls"}'}},
+            {"id": "c2", "type": "function", "function": {"name": "read_file", "arguments": '{"path": "a"}'}}]})
+        tool = {**records.start("tool", app="jewels", parent=parent["id"]), "tool_call_id": "c2"}
+        assert records.tool_call(tool, parent) == {"name": "read_file", "arguments": '{"path": "a"}'}
+        assert records.tool_call({**tool, "tool_call_id": "c9"}, parent) is None
+        assert records.tool_call(tool, None) is None
+        assert records.tool_call(tool, chat_record(error="x", response=None)) is None

@@ -316,8 +316,9 @@ uv run orchestra ui          # then open http://127.0.0.1:8002  (--port N, or $P
 ```
 
 A web page that shows what orchestra holds: every app with its totals, and an app's latest
-calls (what was asked, tokens, time, and whether it failed or was cut off). It only shows:
-it starts nothing and changes nothing. `/health` answers `ok`.
+calls (what was asked, tokens, time, and whether it failed or was cut off). Click a call to
+open it: everything that was sent, the model's thinking and answer, and the record as stored.
+It only shows: it starts nothing and changes nothing. `/health` answers `ok`.
 
 It reads `~/.orchestra/` each time a page is opened, so it's always current. There's no
 JavaScript and nothing is loaded from anywhere else.

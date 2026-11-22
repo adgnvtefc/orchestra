@@ -623,6 +623,7 @@ sequenceDiagram
 |---|---|
 | `/` | every app with its totals (what `orchestra log` prints) |
 | `/<app>` | the app's totals, then its latest 200 calls, newest first (`?all`: every one) |
+| `/<app>/calls/<id>` | one record opened: a model call's request and reply (the system prompt and the thinking folded shut), or a tool run's call and result; then the record as stored |
 | `/health` | `ok` |
 
 - **Who knows what:** `ui.py` speaks HTTP and decides which data a page needs; the data's owner
@@ -641,7 +642,7 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **textbot and chaos through the gateway.** (jewels and better-pixels already use `chat()`.)
 - **The agent builder** (R26): models, skills, tools, and prompts put together into agents, versioned.
 - **Symphony follow-ups:** several sessions at once.
-- **The rest of the UI** (R29): one call opened, sessions, symphonies.
+- **The rest of the UI** (R29): sessions, symphonies.
 - **More ways to read records:** a session as a tree of its records; search.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.
