@@ -566,7 +566,7 @@ class TestSymphonySessions:
         planner = orchestrator.new_conversation("planner", app="chaos", symphony=night)
         builder = orchestrator.new_conversation("builder", app="chaos", symphony=night)
         assert (planner.session.agent, builder.session.agent) == ("planner", "builder")
-        assert planner.session.messages[0]["content"] == "Plan the night."
+        assert planner.session.messages[0]["content"].startswith("Plan the night.\n\n## The symphony")
         assert list(builder.toolset.tools) == ["read_file"]
         assert sorted(p.name for p in night.sessions_dir.iterdir()) == sorted([planner.session.id, builder.session.id])
 
@@ -595,6 +595,25 @@ class TestSymphonySessions:
     def test_a_session_outside_any_symphony_names_none(self, night, orchestra_dir):
         orchestrator.new_conversation("planner", app="chaos").turn("t")
         assert read_log(orchestra_dir, "chaos")[0]["symphony"] is None
+
+    def test_starts_with_the_symphonys_overview(self, night):
+        before = night.overview()  # as it is when the session starts (afterwards it lists the session too)
+        conv = orchestrator.new_conversation("planner", app="chaos", symphony=night)
+        assert conv.session.messages[0]["content"] == "Plan the night.\n\n" + before
+        assert "## The symphony 'night-1'" in conv.session.messages[0]["content"]
+
+    def test_the_overview_is_pinned_and_the_next_session_sees_changes(self, night):
+        first = orchestrator.new_conversation("planner", app="chaos", symphony=night)
+        (night.content_dir / "plan.md").write_text("build a sock game")
+        second = orchestrator.new_conversation("builder", app="chaos", symphony=night)
+        assert "- plan.md" not in first.session.messages[0]["content"]  # fixed when it started
+        assert "- plan.md" in second.session.messages[0]["content"]
+        assert f"- {first.session.id}" in second.session.messages[0]["content"]  # a past session to it
+        assert f"- {second.session.id}" not in second.session.messages[0]["content"]  # not itself
+
+    def test_a_session_outside_a_symphony_gets_only_its_prompt(self, night):
+        conv = orchestrator.new_conversation("planner", app="chaos")
+        assert conv.session.messages[0]["content"] == "Plan the night."
 
     def test_resumed_by_id_like_any_session(self, night):
         first = orchestrator.new_conversation("builder", app="chaos", symphony=night)

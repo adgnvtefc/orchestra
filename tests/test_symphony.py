@@ -124,3 +124,60 @@ class TestList:
         make("contact-a")
         (symphonies_dir("textbot") / "half-made").mkdir()  # no symphony.json: not a symphony
         assert list_symphonies("textbot") == ["contact-a", "contact-b"]
+
+
+class TestOverview:
+    """What every session in a symphony starts with (R21)."""
+
+    def test_conductor_in_full_then_the_lists(self):
+        symphony = make()
+        text = symphony.overview()
+        assert "## The symphony 'contact-a'" in text
+        assert "### CONDUCTOR.md\n# Contact A\nNotes about this person are in notes.md.\n\n" in text
+        assert text.endswith("### Its other files (in its content folder)\n(none yet)\n\n"
+                             "### Its past sessions (oldest first)\n(none yet)")
+
+    def test_lists_files_but_doesnt_open_them(self):
+        symphony = make()
+        (symphony.content_dir / "notes.md").write_text("SECRET-CONTENTS")
+        (symphony.content_dir / "plans").mkdir()
+        (symphony.content_dir / "plans" / "march.md").write_text("x")
+        text = symphony.overview()
+        assert "- notes.md\n- plans/march.md" in text
+        assert "SECRET-CONTENTS" not in text
+        assert "- CONDUCTOR.md" not in text  # it's shown in full above, not listed again
+
+    def test_lists_past_sessions_oldest_first(self):
+        symphony = make()
+        symphony.sessions_dir.mkdir()
+        for session_id in ("2026-11-22T09-00-00_texting_bbbb", "2026-11-21T09-00-00_texting_aaaa"):
+            (symphony.sessions_dir / session_id).mkdir()
+        assert ("- 2026-11-21T09-00-00_texting_aaaa (agent texting, started 2026-11-21 09:00)\n"
+                "- 2026-11-22T09-00-00_texting_bbbb (agent texting, started 2026-11-22 09:00)") in symphony.overview()
+
+    def test_reads_conductor_fresh(self):
+        symphony = make()
+        (symphony.content_dir / CONDUCTOR).write_text("# Contact A\nNow with a phone number file.\n")
+        assert "Now with a phone number file." in symphony.overview()
+
+    def test_long_lists_are_cut(self, monkeypatch):
+        from orchestra import symphony as module
+        monkeypatch.setattr(module, "MAX_LISTED_FILES", 2)
+        monkeypatch.setattr(module, "MAX_LISTED_SESSIONS", 2)
+        symphony = make()
+        for name in ("a.md", "b.md", "c.md"):
+            (symphony.content_dir / name).write_text("x")
+        symphony.sessions_dir.mkdir()
+        for day in ("19", "20", "21", "22"):
+            (symphony.sessions_dir / f"2026-11-{day}T09-00-00_texting_aaaa").mkdir()
+        text = symphony.overview()
+        assert "- a.md\n- b.md\n(1 file not listed)" in text  # the first files
+        assert ("(2 earlier sessions not listed)\n- 2026-11-21T09-00-00_texting_aaaa (agent texting, started 2026-11-21 09:00)\n"
+                "- 2026-11-22T09-00-00_texting_aaaa (agent texting, started 2026-11-22 09:00)") in text  # the most recent
+
+
+    def test_a_folder_that_isnt_a_session_id_is_listed_as_it_is(self):
+        symphony = make()
+        symphony.sessions_dir.mkdir()
+        (symphony.sessions_dir / "copied-by-hand").mkdir()
+        assert "- copied-by-hand\n" in symphony.overview() + "\n"

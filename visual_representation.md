@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-22, sessions inside a symphony, each running one of its agents (section 13)
+**Last updated:** 2026-11-22, each symphony session starts with the symphony's overview (section 13)
 
 ---
 
@@ -554,6 +554,10 @@ in small steps (requirements.md, "Symphony build steps").
   one the symphony lists; the session is kept in the symphony's `sessions/`, and every model call
   and tool run it makes is recorded with `symphony: "night-1"`. Two sessions can run different agents.
   (For now each session still gets its own empty workspace; content and link tools come in steps 5 and 6.)
+- **What a session starts with:** its agent's prompt, then the symphony's overview (`Symphony.overview()`):
+  `CONDUCTOR.md` in full, its other files listed (not opened), and its past sessions with each one's
+  agent and start time. Fixed when the session starts, like the prompt, so a change reaches the next
+  session. Long lists are cut to the first 100 files and the latest 20 sessions.
 
 ---
 

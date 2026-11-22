@@ -40,6 +40,23 @@ def new_session_id(agent: str) -> str:
     return f"{datetime.now().strftime('%Y-%m-%dT%H-%M-%S')}_{agent}_{uuid.uuid4().hex[:4]}"
 
 
+def describe_id(session_id: str) -> str:
+    """What a session id says, in words: "agent planner, started 2026-11-22 01:19".
+
+    The time has no "_" and the suffix is hex, so the agent is everything between the first
+    and last "_", even when its name has "_" in it. An id that isn't in this format gets "".
+    """
+    started, _, rest = session_id.partition("_")
+    agent, _, suffix = rest.rpartition("_")
+    try:
+        when = datetime.strptime(started, "%Y-%m-%dT%H-%M-%S")
+    except ValueError:
+        return ""
+    if not agent or not suffix:
+        return ""
+    return f"agent {agent}, started {when:%Y-%m-%d %H:%M}"
+
+
 class Session:
     def __init__(self, directory: Path, meta: dict, messages: list[dict]):
         """Use Session.create() or Session.load(), not this directly."""

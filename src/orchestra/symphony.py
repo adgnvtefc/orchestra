@@ -22,11 +22,16 @@ from datetime import datetime
 from pathlib import Path
 
 from orchestra import records
+from orchestra.session import describe_id
 
 SYMPHONY_FILE = "symphony.json"
 CONTENT_DIR = "content"
 CONDUCTOR = "CONDUCTOR.md"
 SESSIONS_DIR = "sessions"
+# The overview every session starts with lists at most this many files and past sessions,
+# so a symphony with a year of daily sessions doesn't fill the model's context with a list.
+MAX_LISTED_FILES = 100
+MAX_LISTED_SESSIONS = 20
 
 
 def symphonies_dir(app: str) -> Path:
@@ -62,6 +67,33 @@ class Symphony:
         Names, not definitions: where an agent's definition comes from is decided when a
         session starts, so a future agent builder can supply them without changing this."""
         return list(self.meta["agents"])
+
+    def overview(self) -> str:
+        """What a session in this symphony starts with (R21): CONDUCTOR.md in full, then the
+        symphony's other files and its past sessions, listed but not opened. Read fresh, so each
+        new session sees the symphony as it is when it starts.
+
+        Past sessions are listed by id, with the agent and start time the id holds (spelled out
+        by session.py, which owns the id's format); this module never reads inside a session's folder.
+        """
+        files = sorted(str(path.relative_to(self.content_dir)) for path in self.content_dir.rglob("*")
+                       if path.is_file() and path != self.content_dir / CONDUCTOR)
+        ids = sorted(path.name for path in self.sessions_dir.iterdir()) if self.sessions_dir.is_dir() else []
+        sessions = [f"{session_id} ({describe_id(session_id)})" if describe_id(session_id) else session_id for session_id in ids]
+        return "\n".join([
+            f"## The symphony {self.name!r}",
+            "You're working in a symphony: a long-lived space that many sessions share. Its guide,",
+            "CONDUCTOR.md, is below in full; its other files and its past sessions are listed, not opened.",
+            "",
+            "### CONDUCTOR.md",
+            self.conductor.strip(),
+            "",
+            "### Its other files (in its content folder)",
+            *_listed(files, MAX_LISTED_FILES, "file", newest_last=False),
+            "",
+            "### Its past sessions (oldest first)",
+            *_listed(sessions, MAX_LISTED_SESSIONS, "earlier session", newest_last=True),
+        ])
 
     def add_agent(self, agent: str) -> None:
         """Let this symphony's sessions run `agent` too. Adding one that's already there does nothing."""
@@ -127,3 +159,17 @@ class Symphony:
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(self.meta, indent=2, ensure_ascii=False))
         os.replace(tmp, path)
+
+
+def _listed(names: list[str], limit: int, noun: str, newest_last: bool) -> list[str]:
+    """`names` as "- name" lines, at most `limit` of them, saying how many were left out.
+    newest_last: keep the last `limit` (the most recent sessions); otherwise the first."""
+    if not names:
+        return ["(none yet)"]
+    shown = names[-limit:] if newest_last else names[:limit]
+    hidden = len(names) - len(shown)
+    lines = [f"- {name}" for name in shown]
+    if hidden:
+        more = f"({hidden} {noun}{'' if hidden == 1 else 's'} not listed)"
+        lines = [more, *lines] if newest_last else [*lines, more]
+    return lines

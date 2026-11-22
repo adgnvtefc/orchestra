@@ -179,8 +179,11 @@ def start_session(rc: RunConfig, project: Project, app: str, symphony: Symphony 
 
     If setup fails, the session is removed: one that never got set up has nothing worth keeping.
     """
+    # A symphony's session starts knowing what's in the symphony (R21): its overview follows the
+    # agent's own prompt, and like the prompt it's pinned now, so later changes reach the next session.
+    system_prompt = f"{rc.system_prompt}\n\n{symphony.overview()}" if symphony else rc.system_prompt
     session = Session.create(
-        symphony.sessions_dir if symphony else sessions_dir(app), rc.agent["name"], rc.system_prompt,
+        symphony.sessions_dir if symphony else sessions_dir(app), rc.agent["name"], system_prompt,
         agent_version(rc.agent), rc.workspace, rc.environment,
         config_root=project.root, app=app, symphony=symphony.name if symphony else None,
     )

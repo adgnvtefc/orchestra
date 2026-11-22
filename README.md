@@ -369,6 +369,10 @@ always comes from the folder the session was created in).
   30 minutes to fail. Open question Q10 in `docs/requirements.md`.
 - **Model calls that bypass orchestra:** chaos (its own client) and textbot (until its
   `OMLX_BASE_URL` points at the gateway).
+- **One test is flaky** (`test_unique_within_a_second`, about 1 run in 50): it makes 50 session ids
+  in one second, and 4 hex characters of randomness repeat that often. In real use, two sessions
+  of the same agent started in the same second collide about once in 65,000 (the second fails to
+  start rather than overwrite the first). Not fixed yet.
 - **One sandbox test fails on this Mac** (`test_tools_can_look_for_config_up_the_tree`): inside
   the sandbox, `/usr/bin/python3`'s launcher can't write its cache in the temp folder and
   prints a warning. The command still works; the test sees the extra stderr.

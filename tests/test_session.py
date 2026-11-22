@@ -8,7 +8,7 @@ import pytest
 
 from orchestra.environment import Environment
 from orchestra.sandbox import SandboxRules
-from orchestra.session import INTERRUPTED, MESSAGES_FILE, SESSION_FILE, Session, new_session_id
+from orchestra.session import INTERRUPTED, MESSAGES_FILE, SESSION_FILE, Session, describe_id, new_session_id
 
 
 @pytest.fixture
@@ -315,3 +315,19 @@ class TestRepairOnLoad:
         session.append(tool_result("c2"))
         with pytest.raises(ValueError, match="unanswered tool calls \\['lost'\\]"):
             Session.load(root, session.id)
+
+
+class TestDescribeId:
+    @pytest.mark.parametrize("session_id, words", [
+        ("2026-11-22T01-19-07_planner_ab57", "agent planner, started 2026-11-22 01:19"),
+        ("2026-11-22T01-19-07_my_agent_ab57", "agent my_agent, started 2026-11-22 01:19"),  # "_" in the agent's name
+        ("copied-by-hand", ""),
+        ("2026-11-22T01-19-07_ab57", ""),       # no agent
+        ("not-a-time_planner_ab57", ""),
+        ("2026-11-22T01-19-07_planner_", ""),   # no suffix
+    ])
+    def test_what_an_id_says(self, session_id, words):
+        assert describe_id(session_id) == words
+
+    def test_every_new_id_can_be_described(self):
+        assert describe_id(new_session_id("builder")).startswith("agent builder, started ")
