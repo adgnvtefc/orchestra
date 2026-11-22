@@ -44,8 +44,15 @@ they're kept working, not extended, until an app needs them.
 | # | Requirement | Status |
 |---|---|---|
 | R7 | A **session** is exactly one conversation, with its trace. | ✅ |
-| R8 | A **symphony** holds any number of sessions, plus what they share: to start, the agent and the folder its tools work in; later, shared notes. | ⬜ |
-| R18 | A symphony is **not self-contained**: it can refer to artifacts that live outside orchestra (e.g. a contact's iMessage history) instead of copying them in. | ⬜ |
+| R8 | A **symphony** is a long-lived folder of three things: its **sessions**, its own **content**, and **links** to things outside orchestra. It's general: any app can use one, and orchestra doesn't know what it's for. (A textbot contact, a coding project, a chaos night, a study course are all symphonies.) | ⬜ |
+| R19 | A symphony **owns its content**: files that last as long as it does and are deleted with it. Agents read and change them with tools, whenever they decide to; the app can read and write them too. | ⬜ |
+| R20 | Every symphony has a **`CONDUCTOR.md`**: the guide to how the symphony works and what it contains. The app writes the first version when the symphony is created; agents keep it current as content changes. It's loaded into every session, so it stays short. | ⬜ |
+| R18 | A symphony is **not self-contained**: **links** point to things that live outside orchestra (a project folder, a file, a message thread) instead of copying them in. Agents open links with tools. Each kind of link has a reader, and new kinds are added the way tools are. (A coding project is a symphony with a link to its folder: R9's workspace is a link.) | ⬜ |
+| R21 | When a session starts, the agent gets `CONDUCTOR.md` in full, plus a list of the symphony's files, links, and past sessions. It opens anything else itself; past conversations can be opened, but aren't loaded automatically. | ⬜ |
+| R22 | A symphony has a **default agent** for its sessions; a session can use a different one. | ⬜ |
+| R23 | **One session at a time** per symphony (for now). | ⬜ |
+| R24 | Every model call and tool run in a symphony's sessions is recorded with the symphony's name. | ⬜ |
+| R25 | An **ephemeral session** in a symphony can read everything and change nothing, and records nothing (R5). | ⬜ |
 
 ## Workspaces and scratchpads (secondary)
 
@@ -91,8 +98,8 @@ Decided 2026-10-29:
 
 - **Q1. A standalone session's scratchpad** goes inside the session's folder
   (`sessions/<id>/scratchpad/`): it belongs to that session and goes away with it.
-- **Q2. An ephemeral session can run inside a symphony.** It records nothing, but works in the
-  symphony's folder.
+- **Q2. An ephemeral session can run inside a symphony.** It records nothing, and (since
+  2026-11-22) changes nothing in it: R25.
 - **Q3. Entry points:** `chat()`, `agent()`, `symphony()`.
 - **Q4. One entry point for agents,** one-shot or multi-turn: `agent(...)` returns a
   conversation; a one-shot task is `agent(...).turn(task)`.
@@ -106,6 +113,15 @@ Decided 2026-11-21:
   it and go unrecorded.
 - **Q8 (direction). In textbot, each contact is a symphony,** referring to that contact's
   iMessage history rather than storing a copy (R18). Details wait until symphonies are built.
+
+Decided 2026-11-22 (workshopped together; replaces Q9):
+
+- **Q9. Symphonies are general, not built around one app** (R8, R18–R25). textbot is one user:
+  a contact's symphony keeps notes in its content and links to the iMessage thread.
+- **Q11. Agents change a symphony's content and open its links themselves, with tools.** The app
+  can also add and read content.
+- **Q12. `CONDUCTOR.md`** is the one file always loaded (R20, R21).
+- **Q13. One session at a time** per symphony for now (R23); running several at once is later.
 
 ## Order of work (2026-11-21)
 
@@ -128,12 +144,27 @@ Replaces the plan in [state-and-direction.md](state-and-direction.md). One commi
    is `OMLX_BASE_URL=http://127.0.0.1:8001/textbot/v1` where it's started. Decide first: it sends
    cut-off replies (the model's unfinished thinking) as texts.
 5. ✅ Ephemeral `chat()` (R5), and on the gateway (Q6). Ephemeral sessions: with symphonies.
-6. Symphonies, designed around shared notes first (R8), driven by textbot.
+6. Symphonies (R8, R18–R25), in small steps; see the build steps below.
 7. ✅ `orchestra log`: read records back (totals per app, an app's latest records, one record).
 
 Later: chaos through the gateway (R17): verified with its own `server_models()` and `chat()`, but
 its calls may take 900 s and the gateway gives the model server 600 s (Q10). Secondary:
 scratchpads (R10–R12), the sandbox holes.
+
+## Symphony build steps (2026-11-22)
+
+One commit each; each leaves everything working.
+
+1. **The symphony folder** (R8, R19, R20): create and open a symphony,
+   `~/.orchestra/<app>/symphonies/<name>/` with `symphony.json`, a `content/` folder, and the
+   app's first `CONDUCTOR.md`. No sessions yet.
+2. **Sessions in a symphony** (R22, R24): a conversation stored inside the symphony, using its
+   default agent or another; its records name the symphony.
+3. **What a session starts with** (R21): `CONDUCTOR.md` plus the list of files, links, and past sessions.
+4. **Content tools** (R19): agents read and change the symphony's files.
+5. **Links** (R18): link kinds with readers, added like tools; folder and file first.
+6. **One session at a time** (R23).
+7. **Ephemeral sessions in a symphony** (R25).
 
 ## Open questions
 
@@ -144,5 +175,3 @@ scratchpads (R10–R12), the sandbox holes.
   calls would get a 504. Raise orchestra's timeout, or let a caller ask for a longer one.
   Evidence (chaos's own logs, 48 nights, 8,672 replies; time since the previous event): median
   12 s, p90 77 s, p99 413 s, longest 834 s. 7 took over 600 s; none over 900 s.
-- **Q9. What exactly does a textbot symphony hold?** Likely the contact's notes plus a reference
-  to their iMessage history. Decide before building symphonies.
