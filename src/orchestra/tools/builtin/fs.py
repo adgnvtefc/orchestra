@@ -17,8 +17,10 @@ def _resolve(ctx: ToolContext, path: str, *, write: bool = False) -> Path:
     resolved too, so a folder reached through a symlink (macOS: /var -> /private/var)
     still contains its own files.
 
-    `write`: the path is about to be written, so it must not land in a read-only folder,
-    whichever folder's name it came through ("content/static/x" when static/ is read-only).
+    `write`: the path is about to be written. Folders can sit inside each other, so the most
+    specific folder that holds the target decides: "content/static/x" is in static/ (read-only)
+    though it came through content/, and "scratch/x" is in scratch/ (writable) though scratch/
+    is a session's folder inside sessions/ (read-only).
     """
     if not ctx.folders:
         return _inside(ctx.workspace, path, path, "the workspace", "Use paths relative to the workspace.")
@@ -29,9 +31,10 @@ def _resolve(ctx: ToolContext, path: str, *, write: bool = False) -> Path:
         raise PermissionError(f"Path {path!r} doesn't start with one of your folders: {names}")
     full = _inside(folder.path, rest, path, f"{name}/", f"Your folders: {names}")
     if write:
-        for other in ctx.folders:
-            if not other.writable and full.is_relative_to(other.path.resolve()):
-                raise PermissionError(f"Path {path!r} is in {other.name}/, which is read-only.")
+        holders = [f for f in ctx.folders if full.is_relative_to(f.path.resolve())]  # never empty: its own folder holds it
+        deepest = max(holders, key=lambda f: len(f.path.resolve().parts))
+        if not deepest.writable:
+            raise PermissionError(f"Path {path!r} is in {deepest.name}/, which is read-only.")
     return full
 
 

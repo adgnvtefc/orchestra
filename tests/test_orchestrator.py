@@ -660,6 +660,13 @@ class TestSymphonyFolders:
         tool_result = fake.requests[1]["messages"][-1]
         assert tool_result["role"] == "tool" and "read-only" in tool_result["content"]
 
+    def test_an_agent_can_write_its_scratch(self, night, monkeypatch):
+        fake = use_model(monkeypatch, FakeClient([self.write_call("scratch/draft.md", "rough"), reply("ok")]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night)
+        conv.turn("draft something")
+        assert (conv.session.workspace / "draft.md").read_text() == "rough"
+        assert fake.requests[1]["messages"][-1]["content"].startswith("Wrote ")
+
     def test_a_resumed_session_gets_the_folders_too(self, night, monkeypatch):
         use_model(monkeypatch, FakeClient([reply("one")]))
         first = orchestrator.new_conversation("builder", app="chaos", symphony=night)

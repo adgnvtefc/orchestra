@@ -184,6 +184,22 @@ class TestNamedFolders:
         with pytest.raises(PermissionError, match="is outside"):
             read_file(fctx, path)
 
+    def test_a_writable_folder_inside_a_read_only_one_is_writable(self, tmp_path):
+        # a symphony session's scratch is its own folder inside sessions/, which is read-only
+        from orchestra.sandbox import Unsandboxed
+        from orchestra.tools.base import Folder, ToolContext
+        sessions = tmp_path.resolve() / "sessions"
+        scratch = sessions / "s1" / "workspace"
+        scratch.mkdir(parents=True)
+        (sessions / "s0").mkdir()
+        ctx = ToolContext(workspace=scratch, sandbox=Unsandboxed(),
+                          folders=(Folder("sessions", sessions, writable=False), Folder("scratch", scratch, writable=True)))
+        write_file(ctx, "scratch/draft.md", "x")
+        assert (scratch / "draft.md").read_text() == "x"
+        with pytest.raises(PermissionError, match="sessions/, which is read-only"):
+            write_file(ctx, "sessions/s0/messages.jsonl", "forged")
+        write_file(ctx, "sessions/s1/workspace/also-fine.md", "y")  # it's scratch, whichever name reaches it
+
     def test_without_folders_nothing_changes(self, ctx, workspace):
         (workspace / "a.txt").write_text("plain")
         assert read_file(ctx, "a.txt") == "plain"
