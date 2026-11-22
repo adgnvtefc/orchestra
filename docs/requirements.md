@@ -45,7 +45,9 @@ they're kept working, not extended, until an app needs them.
 |---|---|---|
 | R7 | A **session** is exactly one conversation, with its trace. | ✅ |
 | R8 | A **symphony** is a long-lived folder of three things: its **sessions**, its own **content**, and **links** to things outside orchestra. It's general: any app can use one, and orchestra doesn't know what it's for. (A textbot contact, a coding project, a chaos night, a study course are all symphonies.) | 🟡 folder and sessions; links not yet |
-| R19 | A symphony **owns its content**: files that last as long as it does and are deleted with it. Agents read and change them with tools, whenever they decide to; the app can read and write them too. | 🟡 `content/`, which the app can use directly; agents' tools not yet |
+| R19 | A symphony **owns its content**: files that last as long as it does and are deleted with it. Agents read and change them directly with tools, whenever they decide to; the app can read and write them too. | 🟡 `content/`, which the app can use directly; agents' tools not yet |
+| R27 | Content can be **static**: files in `content/static/` that agents can read but never change (only the app writes them), e.g. rules or source documents. | ⬜ |
+| R28 | A symphony session's **scratch** folder is temporary: drafts and work that shouldn't last. It isn't part of the symphony's content. | ⬜ |
 | R20 | Every symphony has a **`CONDUCTOR.md`**: the guide to how the symphony works and what it contains. The app writes the first version when the symphony is created; agents keep it current as content changes. It's loaded into every session, so it stays short. | 🟡 written at creation and loaded into every session; agents keeping it current needs content tools (step 5) |
 | R18 | A symphony is **not self-contained**: **links** point to things that live outside orchestra (a project folder, a file, a message thread) instead of copying them in. Agents open links with tools. Each kind of link has a reader, and new kinds are added the way tools are. (A coding project is a symphony with a link to its folder: R9's workspace is a link.) | ⬜ |
 | R21 | When a session starts, the agent gets `CONDUCTOR.md` in full, plus a list of the symphony's files, links, and past sessions. It opens anything else itself; past conversations can be opened, but aren't loaded automatically. | 🟡 `Symphony.overview()`, pinned into each new session; links not yet, opening things needs steps 5 and 6 |
@@ -128,6 +130,10 @@ Decided 2026-11-22 (workshopped together; replaces Q9):
   can also add and read content.
 - **Q12. `CONDUCTOR.md`** is the one file always loaded (R20, R21).
 - **Q13. One session at a time** per symphony for now (R23); running several at once is later.
+- **Q15. Content is changed directly, not staged.** Agents write `content/` with tools; every write
+  is recorded, and only one session runs at a time, so a copy-then-save step isn't worth the
+  extra step a small model can forget. Add it later for review before changes stick, or for
+  sessions running at once. The old per-session work folder becomes temporary scratch (R28).
 - **Q14. A symphony isn't built around one agent:** it lists any number, and each session runs
   one (R22). Building agents is its own future piece (R26).
 
@@ -169,7 +175,9 @@ One commit each; each leaves everything working.
 2. ✅ **Records name their symphony** (R24).
 3. ✅ **Sessions in a symphony** (R22): a conversation stored inside the symphony, running one of its agents.
 4. ✅ **What a session starts with** (R21): `CONDUCTOR.md` plus the list of files, links, and past sessions.
-5. **Content tools** (R19): agents read and change the symphony's files.
+5. **Content tools** (R19, R27, R28): a symphony session's tools see named folders: `content/`
+   (read and change), `static/` (read only), `sessions/` (past sessions, read only), and `scratch/`
+   (temporary). 5a: tools learn named folders. 5b: symphony sessions get these four.
 6. **Links** (R18): link kinds with readers, added like tools; folder and file first.
 7. **One session at a time** (R23).
 8. **Ephemeral sessions in a symphony** (R25).
