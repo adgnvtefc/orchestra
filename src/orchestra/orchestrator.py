@@ -7,6 +7,8 @@ approver, which is how *they* ask a human. Nothing here imports an interface.
 """
 
 import shutil
+import tempfile
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -21,7 +23,7 @@ from orchestra.provenance import agent_version
 from orchestra.sandbox import Seatbelt, Unsandboxed, default_sandbox
 from orchestra.providers import omlx
 from orchestra.session import Session
-from orchestra.symphony import FOLDERS, Symphony
+from orchestra.symphony import EPHEMERAL_NOTE, FOLDERS, Symphony
 from orchestra.tools import Folder, OpenableLink, ToolContext, Toolset
 from orchestra.tracer import Tracer
 
@@ -91,8 +93,13 @@ class Conversation:
     def end(self) -> None:
         """The app is done with this session. In a symphony, its scratch folder is deleted (R28):
         drafts don't outlast the session. Everything else stays, and it can still be resumed,
-        with an empty scratch. Outside a symphony there's nothing to clear yet."""
-        self.session.clear_scratch()
+        with an empty scratch. Outside a symphony there's nothing to clear yet.
+
+        An ephemeral session is removed entirely: nothing of it is left (R5)."""
+        if self.session.ephemeral:
+            self.session.discard()
+        else:
+            self.session.clear_scratch()
 
 
 def new_conversation(
@@ -105,6 +112,7 @@ def new_conversation(
     workspace: Path | None = None,
     environment: str | None = None,
     symphony: Symphony | None = None,
+    ephemeral: bool = False,
 ) -> Conversation:
     """Start a new session for `agent_name`, set its workspace up, and get it ready for turns.
 
@@ -121,6 +129,10 @@ def new_conversation(
     Project.find() from the current directory, the way git finds .git.
     `symphony`: the symphony this session belongs to (symphony.py). It's kept in the symphony's
     folder, `agent_name` must be one of the symphony's agents, and its records name the symphony.
+    `ephemeral`: record nothing and keep nothing (R5): the session lives in a temporary folder
+    outside ~/.orchestra, removed by conv.end() (or, failing that, when the conversation is
+    dropped or the program exits). It can't be resumed. In a symphony it can read everything
+    and change nothing (R25).
     """
     # Check everything first: a bad combination or a typo should fail before any folder is created.
     sandbox = sandbox or default_sandbox()
@@ -131,9 +143,12 @@ def new_conversation(
     if symphony is not None:
         check_symphony(symphony, app, agent_name)
     omlx.client()  # a missing API key fails here, before a session is created (oMLX: the only provider)
-    session = start_session(rc, project, app, symphony)
+    session = start_session(rc, project, app, symphony, ephemeral)
     toolset = build_toolset(session, rc.agent.get("tools", []), approver, sandbox, project)
-    return Conversation(session, rc.agent, toolset)
+    conversation = Conversation(session, rc.agent, toolset)
+    if ephemeral:  # if the app never calls end(): removed when the conversation is dropped, or at exit
+        weakref.finalize(conversation, session.discard)
+    return conversation
 
 
 def resume_conversation(
@@ -187,19 +202,26 @@ def check_symphony(symphony: Symphony, app: str, agent_name: str) -> None:
                          f"({', '.join(symphony.agents) or 'none yet'}): add it with add_agent() first")
 
 
-def start_session(rc: RunConfig, project: Project, app: str, symphony: Symphony | None = None) -> Session:
+def start_session(rc: RunConfig, project: Project, app: str, symphony: Symphony | None = None,
+                  ephemeral: bool = False) -> Session:
     """Create a session for `rc` and set its workspace up. The system prompt is pinned here.
-    A symphony's session is kept in the symphony's folder.
+    A symphony's session is kept in the symphony's folder; an ephemeral one in a temporary
+    folder outside orchestra, so nothing of it is kept or listed.
 
     If setup fails, the session is removed: one that never got set up has nothing worth keeping.
     """
     # A symphony's session starts knowing what's in the symphony (R21): its overview follows the
     # agent's own prompt, and like the prompt it's pinned now, so later changes reach the next session.
     system_prompt = f"{rc.system_prompt}\n\n{symphony.overview()}" if symphony else rc.system_prompt
+    if symphony and ephemeral:
+        system_prompt += f"\n\n{EPHEMERAL_NOTE}"
+    if ephemeral:
+        root = Path(tempfile.mkdtemp(prefix="orchestra-ephemeral-"))
+    else:
+        root = symphony.sessions_dir if symphony else sessions_dir(app)
     session = Session.create(
-        symphony.sessions_dir if symphony else sessions_dir(app), rc.agent["name"], system_prompt,
-        agent_version(rc.agent), rc.workspace, rc.environment,
-        config_root=project.root, app=app, symphony=symphony.name if symphony else None,
+        root, rc.agent["name"], system_prompt, agent_version(rc.agent), rc.workspace, rc.environment,
+        config_root=project.root, app=app, symphony=symphony.name if symphony else None, ephemeral=ephemeral,
     )
     if rc.environment:
         try:
@@ -225,7 +247,9 @@ def build_toolset(
     if session.symphony:
         symphony = Symphony.open(session.symphony, app=session.app)
         paths = symphony.folder_paths(scratch=session.workspace)
-        folders = tuple(Folder(name, paths[name], writable) for name, writable, _ in FOLDERS)
+        # an ephemeral session changes nothing in the symphony (R25): only its own scratch is writable
+        folders = tuple(Folder(name, paths[name], writable and (name == "scratch" or not session.ephemeral))
+                        for name, writable, _ in FOLDERS)
         kinds = project.link_kinds()
         for link in symphony.links:
             kind = kinds.get(link["kind"])
@@ -234,7 +258,7 @@ def build_toolset(
                 continue
             links += (OpenableLink(link["name"], partial(kind.read, link["target"])),)
             if kind.folder:
-                folders += (Folder(link["name"], Path(link["target"]), link["writable"]),)
+                folders += (Folder(link["name"], Path(link["target"]), link["writable"] and not session.ephemeral),)
     # the interface chose whether to sandbox; the session's environment says what its commands need
     context = ToolContext(
         workspace=session.workspace, env=session.environment_variables, sandbox=sandbox.with_rules(session.sandbox_rules),

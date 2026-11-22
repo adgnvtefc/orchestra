@@ -27,34 +27,34 @@ they're kept working, not extended, until an app needs them.
 
 | # | Requirement | Status |
 |---|---|---|
-| R1 | A client can enter at any of three layers: **chat** (one model call), **agent** (a session: one conversation, with tools if its agent has them, working toward a task), or **symphony** (a group of sessions with shared information). | 🟡 chat and agent exist; symphony doesn't |
-| R2 | No layer requires the one above it. A chat needs no session; an agent needs no symphony. | 🟡 true today, since symphonies don't exist yet |
-| R3 | Each layer is built on the one below: an agent's model calls are chats; a symphony's work is agent sessions. | ✅ agent → chat |
+| R1 | A client can enter at any of three layers: **chat** (one model call), **agent** (a session: one conversation, with tools if its agent has them, working toward a task), or **symphony** (a group of sessions with shared information). | ✅ `chat()`, `new_conversation()`, and symphonies (`new_conversation(symphony=...)`) |
+| R2 | No layer requires the one above it. A chat needs no session; an agent needs no symphony. | ✅ |
+| R3 | Each layer is built on the one below: an agent's model calls are chats; a symphony's work is agent sessions. | ✅ agent → chat; a symphony's sessions are agent sessions |
 
 ## Records
 
 | # | Requirement | Status |
 |---|---|---|
 | R4 | Every model call and tool run is recorded under its app, unless it's ephemeral (R5). Record format: [records.py](../src/orchestra/records.py). | ✅ |
-| R5 | **Ephemeral** chats and sessions leave no record in orchestra: no log lines, no session files, no trace, and no scratchpad left behind. (What they do to a real workspace stays: that's the work.) | 🟡 chats: `chat(ephemeral=True)` and `/<app>/ephemeral/v1`; sessions not yet |
-| R6 | Symphonies are never ephemeral. | ⬜ |
+| R5 | **Ephemeral** chats and sessions leave no record in orchestra: no log lines, no session files, no trace, and no scratchpad left behind. (What they do to a real workspace stays: that's the work.) | ✅ chats (`chat(ephemeral=True)`, `/<app>/ephemeral/v1`) and sessions (`new_conversation(ephemeral=True)`: a temporary folder outside orchestra, removed by `end()`, or when dropped, or at exit; a crash leaves it to the system's temp cleanup) |
+| R6 | Symphonies are never ephemeral. | ✅ there's no way to make one |
 
 ## Sessions and symphonies
 
 | # | Requirement | Status |
 |---|---|---|
 | R7 | A **session** is exactly one conversation, with its trace. | ✅ |
-| R8 | A **symphony** is a long-lived folder of three things: its **sessions**, its own **content**, and **links** to things outside orchestra. It's general: any app can use one, and orchestra doesn't know what it's for. (A textbot contact, a coding project, a chaos night, a study course are all symphonies.) | 🟡 folder and sessions; links not yet |
+| R8 | A **symphony** is a long-lived folder of three things: its **sessions**, its own **content**, and **links** to things outside orchestra. It's general: any app can use one, and orchestra doesn't know what it's for. (A textbot contact, a coding project, a chaos night, a study course are all symphonies.) | ✅ |
 | R19 | A symphony **owns its content**: files that last as long as it does and are deleted with it. Agents read and change them directly with tools, whenever they decide to; the app can read and write them too. | ✅ `read_file`/`write_file` as `content/...`, bash as `$CONTENT/...` |
 | R27 | Content can be **static**: files in `content/static/` that agents can read but never change (only the app writes them), e.g. rules or source documents. | ✅ refused by the file tools and by bash's sandbox, whichever path reaches it (an unsandboxed bash can write it: that's what unsandboxed means) |
 | R28 | A symphony session's **scratch** folder is temporary: drafts and work that shouldn't last. It isn't part of the symphony's content, and it's deleted when the app ends the session (`conv.end()`). | ✅ |
-| R20 | Every symphony has a **`CONDUCTOR.md`**: the guide to how the symphony works and what it contains. The app writes the first version when the symphony is created; agents keep it current as content changes. It's loaded into every session, so it stays short. | 🟡 written at creation and loaded into every session; agents keeping it current needs content tools (step 5) |
+| R20 | Every symphony has a **`CONDUCTOR.md`**: the guide to how the symphony works and what it contains. The app writes the first version when the symphony is created; agents keep it current as content changes. It's loaded into every session, so it stays short. | ✅ agents change it with their file tools, and the overview asks them to keep it current |
 | R18 | A symphony is **not self-contained**: **links** point to things that live outside orchestra (a project folder, a file, a message thread) instead of copying them in. Agents open links with tools. Each kind of link has a reader, and new kinds are added the way tools are. (A coding project is a symphony with a link to its folder: R9's workspace is a link.) | ✅ stored, listed, and opened: `open_link` for any kind, and a folder link is a named folder too (writable only if the link says so); an app adds kinds in `tools.py` (`LINK_KINDS`) |
-| R21 | When a session starts, the agent gets `CONDUCTOR.md` in full, plus a list of the symphony's files, links, and past sessions. It opens anything else itself; past conversations can be opened, but aren't loaded automatically. | 🟡 `Symphony.overview()`, pinned into each new session; links not yet, opening things needs steps 5 and 6 |
+| R21 | When a session starts, the agent gets `CONDUCTOR.md` in full, plus a list of the symphony's files, links, and past sessions. It opens anything else itself; past conversations can be opened, but aren't loaded automatically. | ✅ `Symphony.overview()`, pinned into each new session |
 | R22 | A symphony lists **the agents its sessions use: any number**, and can add more later. Each session runs one of them, chosen when it starts (a chaos night: a planner and a builder; a coding project: a builder and a reviewer). Agents are referred to **by name**, so where their definitions come from can change (R26) without changing symphonies. | ✅ `new_conversation(agent, symphony=...)`; an agent it doesn't list is refused |
 | R23 | **One session at a time** per symphony (for now): one of its sessions runs a turn at a time, and another's turn waits until it's done. | ✅ a file lock per turn (`turn_lock`); the system releases it if a process dies |
 | R24 | Every model call and tool run in a symphony's sessions is recorded with the symphony's name. | ✅ records have a `symphony` field (format v2); a symphony's sessions fill it in for every model call and tool run |
-| R25 | An **ephemeral session** in a symphony can read everything and change nothing, and records nothing (R5). | ⬜ |
+| R25 | An **ephemeral session** in a symphony can read everything and change nothing, and records nothing (R5). | ✅ every folder and link is read-only to it except its own scratch; it isn't among the symphony's sessions |
 
 ## Workspaces and scratchpads (secondary)
 
@@ -189,7 +189,7 @@ One commit each; each leaves everything working.
    folders for the file tools and bash). 6c ✅: apps add their own kinds, like tools (`LINK_KINDS` in
    `tools.py`, or `Project.at(..., extra_link_kinds=)`).
 7. ✅ **One session at a time** (R23): per turn, so a session the app never ends can't block the symphony.
-8. **Ephemeral sessions in a symphony** (R25).
+8. ✅ **Ephemeral sessions in a symphony** (R25), and ephemeral sessions anywhere (R5).
 
 ## Open questions
 

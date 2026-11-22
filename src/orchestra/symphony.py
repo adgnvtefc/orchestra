@@ -38,6 +38,11 @@ SESSIONS_DIR = "sessions"
 LOCK_FILE = ".lock"
 STATIC_DIR = "static"  # inside content/
 
+# Told to an ephemeral session in a symphony (R25), after the overview.
+EPHEMERAL_NOTE = ("This session is ephemeral: nothing in it is kept or recorded, and you can read everything in "
+                  "the symphony but change nothing (every folder and link is read-only to you). Only scratch/ is yours, "
+                  "for drafts, and it goes away with the session.")
+
 # What a symphony session's file tools see, by name (R19, R21, R27, R28): (name, writable, what it is).
 # The one definition: the orchestrator turns it into the tools' folders, and the overview describes it.
 FOLDERS = (
@@ -102,6 +107,7 @@ class Symphony:
             f"## The symphony {self.name!r}",
             "You're working in a symphony: a long-lived space that many sessions share. Its guide,",
             "CONDUCTOR.md, is below in full; its other files and its past sessions are listed, not opened.",
+            "If you change what's in it, keep CONDUCTOR.md current: every session starts with it, so keep it short.",
             "",
             "### CONDUCTOR.md",
             self.conductor.strip(),

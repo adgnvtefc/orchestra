@@ -57,7 +57,9 @@ class TestCreate:
         assert meta["agent"] == session.agent == "base"
         assert meta["agent_version"] == "abc123def456"
         assert "created" in meta
-        assert set(meta) == {"id", "app", "symphony", "agent", "agent_version", "workspace", "config_root", "environment", "created"}
+        assert set(meta) == {"id", "app", "symphony", "ephemeral", "agent", "agent_version", "workspace", "config_root",
+                             "environment", "created"}
+        assert meta["ephemeral"] is False
         assert meta["config_root"] is None  # not given here
         assert meta["environment"] is None
         assert meta["symphony"] is None == session.symphony  # not in a symphony
@@ -331,3 +333,22 @@ class TestDescribeId:
 
     def test_every_new_id_can_be_described(self):
         assert describe_id(new_session_id("builder")).startswith("agent builder, started ")
+
+
+class TestDiscard:
+    def test_an_ephemeral_session_is_removed_whole(self, tmp_path):
+        session = Session.create(tmp_path, "base", "p", "v", app="orchestra-test", ephemeral=True)
+        assert session.ephemeral and session.dir.exists()
+        session.discard()
+        assert not session.dir.exists()
+        session.discard()  # twice is fine
+
+    def test_a_kept_session_is_never_removed_this_way(self, tmp_path):
+        session = Session.create(tmp_path, "base", "p", "v", app="orchestra-test")
+        session.discard()
+        assert session.dir.exists()
+
+    def test_sessions_from_before_ephemeral_are_kept_ones(self, tmp_path):
+        session = Session.create(tmp_path, "base", "p", "v", app="orchestra-test")
+        del session.meta["ephemeral"]
+        assert session.ephemeral is False

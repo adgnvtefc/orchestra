@@ -134,6 +134,7 @@ class TestOverview:
         symphony = make()
         text = symphony.overview()
         assert "## The symphony 'contact-a'" in text
+        assert "keep CONDUCTOR.md current" in text  # agents keep the guide up to date (R20)
         assert "### CONDUCTOR.md\n# Contact A\nNotes about this person are in notes.md.\n\n" in text
         assert text.endswith("### Its other files (in content/)\n(none yet)\n\n"
                              "### Its past sessions (oldest first)\n(none yet)")

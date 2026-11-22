@@ -6,7 +6,7 @@ compaction (later) will rewrite a session's history, while traces never change.
 
 On disk, one folder per session:
 
-    sessions/<id>/session.json      id, app, symphony, agent, agent_version, workspace, config_root, environment, created: written once
+    sessions/<id>/session.json      id, app, symphony, ephemeral, agent, agent_version, workspace, config_root, environment, created: written once
     sessions/<id>/messages.jsonl    the conversation, one message per line, appended as it happens
     sessions/<id>/trace.jsonl       the session's history, in order: each turn's events (tracer.py)
     sessions/<id>/workspace/        where the agent works, unless the session was given another folder
@@ -87,6 +87,12 @@ class Session:
         return self.meta.get("symphony")
 
     @property
+    def ephemeral(self) -> bool:
+        """An ephemeral session (R5, R25) records nothing and is kept nowhere in orchestra: its folder
+        is a temporary one outside ~/.orchestra, removed by discard()."""
+        return self.meta.get("ephemeral", False)
+
+    @property
     def agent(self) -> str:
         return self.meta["agent"]
 
@@ -149,6 +155,7 @@ class Session:
         *,
         app: str,
         symphony: str | None = None,
+        ephemeral: bool = False,
     ) -> "Session":
         """Start a new session. The system prompt becomes message 0 and is fixed from here on:
         editing the agent file later doesn't change sessions that already exist.
@@ -163,6 +170,7 @@ class Session:
         finds the same agent file wherever you resume from.
         `app`: who the session works for (records.py); its model calls are recorded under it.
         `symphony`: the symphony it belongs to, if any; its model calls and tool runs name it.
+        `ephemeral`: a session that records nothing (R5); `root` should then be a temporary folder.
         """
         session_id = new_session_id(agent)
         directory = root / session_id
@@ -174,6 +182,7 @@ class Session:
             "id": session_id,
             "app": app,
             "symphony": symphony,
+            "ephemeral": ephemeral,
             "agent": agent,
             "agent_version": agent_version,  # what the session started with; each turn's trace has its own provenance
             "workspace": str(workspace.resolve()),
@@ -213,6 +222,12 @@ class Session:
         self._messages.append(message)
         with (self.dir / MESSAGES_FILE).open("a") as file:
             file.write(json.dumps(message, ensure_ascii=False, default=str) + "\n")
+
+    def discard(self) -> None:
+        """Remove an ephemeral session's whole folder: nothing of it is left. Not ephemeral:
+        nothing happens (a session that's kept is never deleted this way)."""
+        if self.ephemeral:
+            shutil.rmtree(self.dir, ignore_errors=True)
 
     def clear_scratch(self) -> bool:
         """Delete a symphony session's scratch folder (R28): its own workspace/, never a folder it

@@ -40,7 +40,8 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
         # One model call, made and recorded by chat(): the full request and response go to
         # the session's app's log. The trace only notes which record it was.
         reply = chat(app=session.app, model=config["model"], messages=session.messages,
-                     temperature=config["temperature"], tools=tools, session=session.id, symphony=session.symphony)
+                     temperature=config["temperature"], tools=tools, session=session.id, symphony=session.symphony,
+                     ephemeral=session.ephemeral)
         tracer.model_call(step, reply)
 
         # Append the assistant turn, tool_calls and their ids included, so the tool results
@@ -77,7 +78,8 @@ def _run_tool(toolset: Toolset, call: dict, session: Session, parent: str) -> tu
     # executes the tool; the toolset refuses tools this agent wasn't given (never raises)
     run = toolset.execute(call["function"]["name"], call["function"]["arguments"])
     record.update(seconds=_since(started), tool_call_id=call["id"], approval=run.approval, result=run.result)
-    records.save(record)
+    if not session.ephemeral:  # an ephemeral session's tool runs are no more recorded than its model calls
+        records.save(record)
     return run.result, record["id"]
 
 

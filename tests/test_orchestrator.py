@@ -879,3 +879,84 @@ class TestOneTurnAtATime:
         with night.turn_lock():  # night-1 is busy
             assert orchestrator.new_conversation("a", app="chaos", symphony=other).turn("t").answer == "ok"
             assert orchestrator.new_conversation("a", app="chaos").turn("t").answer == "ok"
+
+
+class TestEphemeralSessions:
+    """R5 and R25: an ephemeral session records nothing, keeps nothing, and in a symphony changes nothing."""
+
+    @pytest.fixture
+    def night(self, agents_dir, tmp_path):
+        from orchestra.links import FOLDER
+        from orchestra.symphony import Symphony
+        write_agent(agents_dir, "builder", tools=["write_file", "read_file"])
+        night = Symphony.create("night-1", app="chaos", agents=["builder"], conductor="# Night 1\n")
+        (night.content_dir / "plan.md").write_text("the plan")
+        (tmp_path / "project").mkdir()
+        night.add_link("project", FOLDER, str(tmp_path / "project"), writable=True)
+        return night
+
+    def write(self, path):
+        return reply(tool_calls=[call("write_file", {"path": path, "content": "changed"})])
+
+    def test_nothing_is_kept_or_recorded(self, night, orchestra_dir, monkeypatch):
+        use_model(monkeypatch, FakeClient([reply(tool_calls=[call("read_file", {"path": "content/plan.md"})]), reply("ok")]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night, ephemeral=True)
+        assert conv.turn("read the plan").answer == "ok"
+        assert not conv.session.dir.is_relative_to(orchestra_dir)  # its folder is outside orchestra
+        assert not night.sessions_dir.exists()  # not among the symphony's sessions
+        assert not (orchestra_dir / "chaos" / "log").exists()  # no records: neither the call nor the tool run
+        assert orchestrator.find_session(conv.session.id) is None  # can't be resumed
+        conv.end()
+        assert not conv.session.dir.exists()
+
+    def test_later_sessions_never_see_it(self, night, monkeypatch):
+        use_model(monkeypatch, FakeClient([reply("ok")]))
+        orchestrator.new_conversation("builder", app="chaos", symphony=night, ephemeral=True).turn("t")
+        use_model(monkeypatch, FakeClient([]))
+        later = orchestrator.new_conversation("builder", app="chaos", symphony=night)
+        assert "### Its past sessions (oldest first)\n(none yet)" in later.session.messages[0]["content"]
+
+    @pytest.mark.parametrize("path", ["content/plan.md", "content/new.md", "project/x.py"])
+    def test_in_a_symphony_it_changes_nothing(self, night, monkeypatch, path):
+        fake = use_model(monkeypatch, FakeClient([self.write(path), reply("couldn't")]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night, ephemeral=True)
+        conv.turn("change something")
+        assert "read-only" in fake.requests[1]["messages"][-1]["content"]
+        assert (night.content_dir / "plan.md").read_text() == "the plan" and not (night.content_dir / "new.md").exists()
+        assert {f.name for f in conv.toolset.context.folders if f.writable} == {"scratch"}
+
+    def test_its_scratch_is_its_own(self, night, monkeypatch):
+        use_model(monkeypatch, FakeClient([self.write("scratch/draft.md"), reply("ok")]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night, ephemeral=True)
+        conv.turn("draft")
+        assert (conv.session.workspace / "draft.md").read_text() == "changed"
+
+    def test_it_is_told_so(self, night, monkeypatch):
+        from orchestra.symphony import EPHEMERAL_NOTE
+        use_model(monkeypatch, FakeClient([]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night, ephemeral=True)
+        assert conv.session.messages[0]["content"].endswith(EPHEMERAL_NOTE)
+
+    def test_removed_when_dropped_even_without_end(self, night, monkeypatch):
+        import gc
+        use_model(monkeypatch, FakeClient([]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night, ephemeral=True)
+        folder = conv.session.dir
+        del conv
+        gc.collect()
+        assert not folder.exists()
+
+    def test_outside_a_symphony_too(self, agents_dir, orchestra_dir, monkeypatch):
+        write_agent(agents_dir, "base")
+        use_model(monkeypatch, FakeClient([reply("ok")]))
+        conv = orchestrator.new_conversation("base", app="jewels", ephemeral=True)
+        conv.turn("t")
+        assert not orchestra_dir.exists()  # nothing at all under ~/.orchestra
+        conv.end()
+        assert not conv.session.dir.exists()
+
+    def test_a_kept_sessions_end_doesnt_remove_it(self, night, monkeypatch):
+        use_model(monkeypatch, FakeClient([]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night)
+        conv.end()
+        assert conv.session.dir.exists()

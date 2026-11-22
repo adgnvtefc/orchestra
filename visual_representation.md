@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-22, a symphony's sessions take turns: one runs at a time (section 13)
+**Last updated:** 2026-11-22, ephemeral sessions: nothing kept, nothing recorded; in a symphony, nothing changed (section 13)
 
 ---
 
@@ -546,6 +546,7 @@ in small steps (requirements.md, "Symphony build steps").
     static/          files agents can read but never change (only the app writes them)
   sessions/<id>/     its sessions, each running one of its agents; resumed by id like any session
   .lock              held while one of its sessions runs a turn: the next one waits
+                     (an ephemeral session is never here: it lives in a temporary folder outside orchestra)
 ```
 
 - `Symphony.create(name, app=, agents=[...], conductor=)` makes one; `Symphony.open(name, app=)` reopens it;
@@ -560,6 +561,10 @@ in small steps (requirements.md, "Symphony build steps").
   `CONDUCTOR.md` in full, its other files listed (not opened), and its past sessions with each one's
   agent and start time. Fixed when the session starts, like the prompt, so a change reaches the next
   session. Long lists are cut to the first 100 files and the latest 20 sessions.
+- **Ephemeral sessions** (`new_conversation(..., ephemeral=True)`, R5 and R25) keep nothing and record
+  nothing: a temporary folder outside `~/.orchestra`, removed by `conv.end()` (or when dropped, or at
+  exit). In a symphony every folder and link is read-only to them except their own scratch, and
+  they're told so. They still take their turn like any session.
 - **Links** point to things outside orchestra: `add_link(name, kind, target, writable=False)`. A kind
   (`links.py`) says what a target is and how it's read: `folder` and `file` to start. The overview
   lists them. An agent opens any link with the `open_link` tool (read by its kind), and a folder link is
@@ -589,9 +594,8 @@ in small steps (requirements.md, "Symphony build steps").
 What's planned, in rough order. Each becomes a diagram change when it lands.
 
 - **textbot and chaos through the gateway.** (jewels and better-pixels already use `chat()`.)
-- **Ephemeral sessions:** a whole agent session that leaves nothing behind (ephemeral calls are done).
-- **Symphonies, steps 4 to 8:** sessions inside a symphony, what a session starts with, content tools,
-  links, one session at a time, ephemeral sessions (requirements.md, build steps).
+- **The agent builder** (R26): models, skills, tools, and prompts put together into agents, versioned.
+- **Symphony follow-ups:** bash and the file tools naming folders the same way; several sessions at once.
 - **More ways to read records:** a session as a tree of its records; search.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.

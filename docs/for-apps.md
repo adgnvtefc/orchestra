@@ -111,7 +111,11 @@ Each session runs one of the symphony's agents (`night.add_agent(...)` adds more
 the symphony's folder, and its records name the symphony. Its tools see the symphony's folders
 by name: `content/` (read and change), `static/` (read only; the app writes `night.static_dir`),
 `sessions/` (past sessions, read only), and `scratch/` (temporary). Call `conv.end()` when the
-session is done: that deletes its scratch.
+session is done: that deletes its scratch. Links point outside orchestra
+(`night.add_link("code", FOLDER, "~/projects/x", writable=True)`); agents open them with
+`open_link`, and a folder link is a folder for their file tools too. One session's turn runs at a
+time; another waits. `new_conversation(..., ephemeral=True)` keeps and records nothing, and in a
+symphony can read everything but change nothing; call `conv.end()` to remove it.
 
 ## 4. What `metadata` is for
 
