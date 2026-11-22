@@ -17,6 +17,7 @@ from orchestra.interfaces.wording import count, duration, tokens
 
 MAX_ASKED = 160  # a call's row shows this much of what was asked; the whole of it is on the call's own page
 MAX_RESULT = 1200  # a tool result longer than this is folded shut in a session's page
+MAX_FILE = 200_000  # a content file's page shows this many characters of it
 
 STYLE = """
 :root { --bg:#faf9f5; --panel:#fff; --line:#e4e2da; --text:#1f1e1c; --soft:#6b6a65; --tint:#f0eee6;
@@ -68,6 +69,11 @@ summary { cursor:pointer; color:var(--soft); font-size:12px; }
 details[open] > summary { margin-bottom:6px; }
 .facts { display:flex; flex-wrap:wrap; gap:6px 18px; margin:0 0 6px; color:var(--soft); font-size:13px; }
 .facts b { color:var(--text); font-weight:400; }
+.columns { display:grid; grid-template-columns:minmax(0, 1.2fr) minmax(0, 1fr); gap:14px; align-items:start; }
+@media (max-width: 800px) { .columns { grid-template-columns:minmax(0, 1fr); } nav.apps { display:none; } }
+.list { margin:0; padding:0; list-style:none; }
+.list li { padding:2px 0; overflow-wrap:anywhere; }
+.list small { color:var(--soft); }
 """
 
 
@@ -128,11 +134,14 @@ def call(app: str, apps: list[str], record: dict, parent: dict | None) -> str:
     else:
         facts += [("Approval", record.get("approval") or "not asked")]
         body = _tool_run(app, record, parent)
-    for key, label in (("session", "Session"), ("symphony", "Symphony")):
-        if record.get(key):
-            facts.append((label, record[key]))
+    shown = "".join(f"<span>{label} <b>{e(str(value))}</b></span>" for label, value in facts)
+    symphony = record.get("symphony")
+    if record.get("session"):
+        shown += f'<span>Session <b><a href="{_session_link(app, record["session"], symphony)}"><u>{e(record["session"])}</u></a></b></span>'
+    if symphony:
+        shown += f'<span>Symphony <b><a href="{_symphony_link(app, symphony)}"><u>{e(symphony)}</u></a></b></span>'
     head = (f'<p class=crumbs><a href="/{quote(app)}">{e(app)}</a> / calls</p><h1>{e(record["id"])} {_pill(records.outcome(record))}</h1>'
-            "<div class=facts>" + "".join(f"<span>{label} <b>{e(str(value))}</b></span>" for label, value in facts) + "</div>")
+            f"<div class=facts>{shown}</div>")
     if record["error"]:
         body = f'<div class="block bad"><span class=label>Error</span><pre>{e(record["error"])}</pre></div>' + body
     if record["metadata"]:
@@ -227,9 +236,12 @@ def session(app: str, apps: list[str], meta: dict, turns: list[dict], by_id: dic
     """One session, turn by turn. `meta`: its session.json. `turns`: tracer.read_turns. `by_id`:
     the session's records by id; each step shows what its record holds, and links to it."""
     facts = [("Agent", meta["agent"]), ("Started", meta["created"][:19].replace("T", " ")), ("Turns", len(turns))]
-    if meta.get("symphony"):
-        facts.append(("Symphony", meta["symphony"]))
-    head = (f'<p class=crumbs><a href="/{quote(app)}">{e(app)}</a> / <a href="/{quote(app)}/sessions">sessions</a></p>'
+    if meta.get("symphony"):  # a symphony's session: the way back is through the symphony
+        home = _symphony_link(app, meta["symphony"])
+        crumbs = f'<a href="/{quote(app)}/symphonies">symphonies</a> / <a href="{home}">{e(meta["symphony"])}</a> / sessions'
+    else:
+        crumbs = f'<a href="/{quote(app)}/sessions">sessions</a>'
+    head = (f'<p class=crumbs><a href="/{quote(app)}">{e(app)}</a> / {crumbs}</p>'
             f"<h1>{e(meta['id'])}</h1><div class=facts>"
             + "".join(f"<span>{label} <b>{e(str(value))}</b></span>" for label, value in facts) + "</div>")
     body = "".join(_turn(app, turn, by_id) for turn in turns) or "<p class=note>No turns yet.</p>"
@@ -303,6 +315,68 @@ def _tool_step(record: dict, parent: dict | None, aside: str) -> str:
     return f"<div class=block><span class=label>{name} · {approval} · {aside}</span>{arguments}{shown}</div>"
 
 
+def symphonies(app: str, apps: list[str], rows: list[dict]) -> str:
+    """An app's Symphonies tab: `rows`, by name, each {"name", "agents", "created", "links", "sessions"}
+    (the last two are counts)."""
+    if not rows:
+        body = "<p class=note>No symphonies. An app makes one with Symphony.create().</p>"
+    else:
+        lines = "".join(
+            f'<tr><td class=name><a href="{_symphony_link(app, row["name"])}">{e(row["name"])}</a></td>'
+            f'<td>{e(", ".join(row["agents"]))}</td><td class=num>{row["sessions"]:,}</td><td class=num>{row["links"]:,}</td>'
+            f'<td class=when>{e(row["created"][:16].replace("T", " "))}</td></tr>' for row in rows)
+        body = ("<table><tr><th>Symphony</th><th>Agents</th><th class=num>Sessions</th><th class=num>Links</th>"
+                f"<th>Created</th></tr>{lines}</table>")
+    return page(f"{app} symphonies", apps, f"<h1>{e(app)}</h1>{_tabs(app, 'symphonies')}{body}", app)
+
+
+def symphony(app: str, apps: list[str], name: str, agents: list[str], created: str, conductor: str,
+             files: list[tuple[str, bool]], links: list[dict], session_rows: list[dict]) -> str:
+    """One symphony: its guide (CONDUCTOR.md, whole), its content files, its links, its sessions.
+    `files`: (path inside content/, whether agents can only read it). `links`: as Symphony.links
+    gives them. `session_rows`: as for sessions()."""
+    home = _symphony_link(app, name)
+    head = (f'<p class=crumbs><a href="/{quote(app)}">{e(app)}</a> / <a href="/{quote(app)}/symphonies">symphonies</a></p>'
+            f"<h1>{e(name)}</h1><div class=facts><span>Agents <b>{e(', '.join(agents) or 'none')}</b></span>"
+            f"<span>Created <b>{e(created[:16].replace('T', ' '))}</b></span></div>")
+    guide = f"<div class=block><span class=label>CONDUCTOR.md</span><pre class=words>{e(conductor.strip())}</pre></div>"
+    listed = "".join(f'<li><a href="{home}/content/{quote(path)}">{e(path)}</a>'
+                     f'{" <small>read-only</small>" if read_only else ""}</li>' for path, read_only in files)
+    content = f"<div class=block><span class=label>Content</span><ul class='list mono'>{listed or '<li><small>no other files</small></li>'}</ul></div>"
+    pointed = "".join(f"<li>{e(link['name'])} <small>{e(link['kind'])}, {'agents can change it' if link['writable'] else 'read-only'}</small>"
+                      f"<br><span class=mono>{e(link['target'])}</span></li>" for link in links)
+    linked = f"<div class=block><span class=label>Links</span><ul class=list>{pointed or '<li><small>none</small></li>'}</ul></div>"
+    if session_rows:
+        lines = "".join(_session_row(f"{home}/sessions", row) for row in session_rows)
+        past = f"<table><tr><th>Started</th><th>Agent</th><th>First asked</th><th class=num>Turns</th><th></th></tr>{lines}</table>"
+    else:
+        past = "<p class=note>No sessions yet.</p>"
+    body = f"<div class=columns><div>{guide}</div><div>{content}{linked}</div></div><h2>Sessions</h2>{past}"
+    return page(name, apps, head + body, app)
+
+
+def content_file(app: str, apps: list[str], name: str, path: str, text: str | None) -> str:
+    """One of a symphony's content files, as text. `text` is None for a file that isn't text."""
+    head = (f'<p class=crumbs><a href="/{quote(app)}">{e(app)}</a> / <a href="/{quote(app)}/symphonies">symphonies</a> / '
+            f'<a href="{_symphony_link(app, name)}">{e(name)}</a> / content</p><h1>{e(path)}</h1>')
+    if text is None:
+        body = "<p class=note>This file isn't text, so it isn't shown.</p>"
+    else:
+        cut = f"<p class=note>The first {MAX_FILE:,} of its {len(text):,} characters.</p>" if len(text) > MAX_FILE else ""
+        body = f"<div class=block><pre>{e(text[:MAX_FILE])}</pre></div>{cut}" if text else "<p class=note>The file is empty.</p>"
+    return page(path, apps, head + body, app)
+
+
+def _symphony_link(app: str, name: str) -> str:
+    return f"/{quote(app)}/symphonies/{quote(name)}"
+
+
+def _session_link(app: str, session_id: str, symphony: str | None) -> str:
+    """A session's page: under its symphony if it has one, else under the app."""
+    base = f"{_symphony_link(app, symphony)}/sessions" if symphony else f"/{quote(app)}/sessions"
+    return f"{base}/{quote(session_id)}"
+
+
 def not_found(apps: list[str], what: str) -> str:
     return page("Not found", apps, f"<h1>Not found</h1><p class=note>{e(what)}</p>")
 
@@ -313,7 +387,8 @@ def failed(apps: list[str], what: str) -> str:
 
 
 def _tabs(app: str, here: str) -> str:
-    tabs = [("calls", "Calls", f"/{quote(app)}"), ("sessions", "Sessions", f"/{quote(app)}/sessions")]
+    tabs = [("calls", "Calls", f"/{quote(app)}"), ("sessions", "Sessions", f"/{quote(app)}/sessions"),
+            ("symphonies", "Symphonies", f"/{quote(app)}/symphonies")]
     return "<div class=tabs>" + "".join(
         f'<a href="{link}"{" class=here" if key == here else ""}>{label}</a>' for key, label, link in tabs) + "</div>"
 

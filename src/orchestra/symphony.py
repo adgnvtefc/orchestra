@@ -70,6 +70,13 @@ def list_symphonies(app: str) -> list[str]:
     return sorted(folder.name for folder in root.iterdir() if (folder / SYMPHONY_FILE).is_file())
 
 
+def apps() -> list[str]:
+    """Every app that has a symphonies/ folder, sorted (an app with symphonies may have made no calls yet)."""
+    if not records.ORCHESTRA_DIR.is_dir():
+        return []
+    return sorted(folder.name for folder in records.ORCHESTRA_DIR.iterdir() if (folder / "symphonies").is_dir())
+
+
 class Symphony:
     def __init__(self, folder: Path, meta: dict):
         """Use Symphony.create() or Symphony.open(), not this directly."""
@@ -99,8 +106,7 @@ class Symphony:
         Past sessions are listed by id, with the agent and start time the id holds (spelled out
         by session.py, which owns the id's format); this module never reads inside a session's folder.
         """
-        files = sorted(str(path.relative_to(self.content_dir)) for path in self.content_dir.rglob("*")
-                       if path.is_file() and path != self.content_dir / CONDUCTOR)
+        files = self.files()
         ids = sorted(path.name for path in self.sessions_dir.iterdir()) if self.sessions_dir.is_dir() else []
         sessions = [f"{session_id} ({describe_id(session_id)})" if describe_id(session_id) else session_id for session_id in ids]
         return "\n".join([
@@ -179,6 +185,25 @@ class Symphony:
         """The symphony's own files. Agents change them with tools; the app can read and
         write them directly, like any folder (R19)."""
         return self.folder / CONTENT_DIR
+
+    def files(self) -> list[str]:
+        """Its content files other than CONDUCTOR.md, as paths inside content/ ("static/rules.md"), sorted."""
+        return sorted(str(path.relative_to(self.content_dir)) for path in self.content_dir.rglob("*")
+                      if path.is_file() and path != self.content_dir / CONDUCTOR)
+
+    def content_file(self, path: str) -> Path:
+        """The file at `path` inside content/, as files() names it. FileNotFoundError if there's
+        no such file, or if the path leads anywhere outside content/ ("../symphony.json", or a
+        shortcut in content/ that points elsewhere)."""
+        file = (self.content_dir / path).resolve()
+        if not file.is_relative_to(self.content_dir.resolve()) or not file.is_file():
+            raise FileNotFoundError(f"symphony {self.name!r} has no content file {path!r}")
+        return file
+
+    @property
+    def created(self) -> str:
+        """When it was created, as an ISO time."""
+        return self.meta["created"]
 
     @property
     def static_dir(self) -> Path:

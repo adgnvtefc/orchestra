@@ -125,7 +125,8 @@ class TestOneCall:
         status, _, page = get(url, f"/jewels/calls/{record['id']}")
         assert status == 200 and f"<h1>{record['id']} </h1>" in page
         for fact in ("Model <b>m</b>", "Tokens in <b>1,234 (1,000 cached)</b>", "Tokens out <b>9</b>", "Took <b>2.0s</b>",
-                     "Session <b>s1</b>", "Symphony <b>project-x</b>"):
+                     'Session <b><a href="/jewels/symphonies/project-x/sessions/s1"><u>s1</u></a></b>',
+                     'Symphony <b><a href="/jewels/symphonies/project-x"><u>project-x</u></a></b>'):
             assert fact in page
         assert "<h2>What was sent (temperature 0.3, max_tokens 64)</h2>" in page
         assert "<summary>system prompt (9 characters)</summary><pre class=words>Be brief.</pre>" in page  # folded shut
@@ -140,6 +141,10 @@ class TestOneCall:
         assert "<span class=label>asked to run bash</span><pre>{\n  &quot;command&quot;: &quot;pwd&quot;\n}</pre>" in page
         assert "(metadata)</h2><div class=block><pre>{\n  &quot;job&quot;: &quot;3f2a&quot;\n}</pre>" in page
         assert "<summary>As stored</summary>" in page and "&quot;outcome&quot;" not in page  # the record itself, nothing added
+
+    def test_a_call_of_a_session_outside_any_symphony_links_to_it(self, url):
+        record = chat_record(session="s1")
+        assert 'Session <b><a href="/jewels/sessions/s1"><u>s1</u></a></b>' in get(url, f"/jewels/calls/{record['id']}")[2]
 
     def test_a_failed_call(self, url, logged):
         page = get(url, f"/textbot/calls/{logged[2]['id']}")[2]
@@ -271,20 +276,115 @@ class TestSessions:
             + json.dumps({"event": "model_call", "time": "t", "step": 1, "record": cut["id"]}) + "\n"
             + json.dumps({"event": "turn_end", "time": "t", "turn": 1, "outcome": "max_steps"}) + "\n")
         page = get(url, f"/shop/sessions/{session_id}")[2]
-        assert "Symphony <b>project-x</b>" in page and '<h2>Turn 1 <span class="pill warn">max_steps</span></h2>' in page
+        assert '<a href="/shop/symphonies/project-x">project-x</a> / sessions</p>' in page  # the way back
+        assert '<h2>Turn 1 <span class="pill warn">max_steps</span></h2>' in page
         assert '<pre class=words>It beg</pre><span class="pill warn">cut off</span>' in page
         listed = get(url, "/shop/sessions")[2]
         assert "word word" in listed and "…</a>" in listed and "word " * 40 not in listed
 
     def test_a_session_that_isnt_there(self, url, worked):
         status, _, page = get(url, "/shop/sessions/2026-01-01T00-00-00_builder_0000")
-        assert status == 404 and "shop has no session" in page
+        assert status == 404 and "There&#x27;s no session" in page
+
+
+@pytest.fixture
+def project(agents_dir, monkeypatch, tmp_path):
+    """The app "shop" with a symphony "project-x": two agents, content (one file static), two
+    links, and one session that wrote a note. Returns (the symphony, the session's conversation)."""
+    from orchestra.links import FILE, FOLDER
+    from orchestra.symphony import Symphony
+    write_agent(agents_dir, "builder", tools=["write_file"])
+    write_agent(agents_dir, "planner")
+    made = Symphony.create("project-x", app="shop", agents=["planner", "builder"], conductor="# Project X\nRead <the plan> first.\n")
+    (made.content_dir / "plan.md").write_text("1. build\n2. test\n")
+    (made.static_dir / "rules.md").write_text("no <shortcuts>\n")
+    (tmp_path / "code").mkdir()
+    (tmp_path / "bug.md").write_text("it breaks\n")
+    made.add_link("code", FOLDER, str(tmp_path / "code"), writable=True)
+    made.add_link("bug", FILE, str(tmp_path / "bug.md"))
+    use_model(monkeypatch, FakeClient([reply(tool_calls=[call("write_file", {"path": "content/notes.md", "content": "done"})]),
+                                       reply("Noted.")]))
+    conv = orchestrator.new_conversation("builder", app="shop", symphony=made)
+    conv.turn("Write a note")
+    return made, conv
+
+
+class TestSymphonies:
+    def test_an_apps_symphonies(self, url, project):
+        status, _, page = get(url, "/shop/symphonies")
+        assert status == 200 and '<a href="/shop/symphonies" class=here>Symphonies</a>' in page
+        assert ('<td class=name><a href="/shop/symphonies/project-x">project-x</a></td><td>planner, builder</td>'
+                "<td class=num>1</td><td class=num>2</td>") in page  # 1 session, 2 links
+
+    def test_an_app_without_any(self, url, logged):
+        assert "No symphonies. An app makes one with Symphony.create()." in get(url, "/jewels/symphonies")[2]
+
+    def test_an_app_with_a_symphony_and_no_calls_yet_is_listed(self, url):
+        from orchestra.symphony import Symphony
+        Symphony.create("fresh", app="newapp", agents=[], conductor="# Fresh\n")
+        assert '<a href="/newapp">newapp</a>' in get(url)[2]
+        status, _, page = get(url, "/newapp/symphonies/fresh")
+        assert status == 200 and "Agents <b>none</b>" in page and "No sessions yet." in page
+        assert "no other files" in page and "<small>none</small>" in page
+
+    def test_one_symphony(self, url, project, tmp_path):
+        made, conv = project
+        status, _, page = get(url, "/shop/symphonies/project-x")
+        assert status == 200 and "<h1>project-x</h1>" in page and "Agents <b>planner, builder</b>" in page
+        assert "<span class=label>CONDUCTOR.md</span><pre class=words># Project X\nRead &lt;the plan&gt; first.</pre>" in page
+        for path in ("notes.md", "plan.md"):  # notes.md: what the session wrote
+            assert f'<li><a href="/shop/symphonies/project-x/content/{path}">{path}</a></li>' in page
+        assert '<a href="/shop/symphonies/project-x/content/static/rules.md">static/rules.md</a> <small>read-only</small>' in page
+        assert f"<li>code <small>folder, agents can change it</small><br><span class=mono>{(tmp_path / 'code').resolve()}</span></li>" in page
+        assert "<li>bug <small>file, read-only</small>" in page
+        assert f'<a href="/shop/symphonies/project-x/sessions/{conv.session.id}">Write a note</a>' in page
+
+    def test_its_session_turn_by_turn(self, url, project):
+        _, conv = project
+        status, _, page = get(url, f"/shop/symphonies/project-x/sessions/{conv.session.id}")
+        assert status == 200 and '<a href="/shop/symphonies/project-x">project-x</a> / sessions</p>' in page
+        assert "<span class=label>write_file · auto-allow · " in page and "<pre class=words>Noted.</pre>" in page
+        assert get(url, "/shop/sessions")[2].count("<tr>") == 0  # a symphony's sessions are listed in the symphony, not here
+
+    def test_a_content_file(self, url, project):
+        made, _ = project
+        status, _, page = get(url, "/shop/symphonies/project-x/content/static/rules.md")
+        assert status == 200 and "<h1>static/rules.md</h1>" in page and "<pre>no &lt;shortcuts&gt;\n</pre>" in page
+        (made.content_dir / "empty.md").write_text("")
+        assert "The file is empty." in get(url, "/shop/symphonies/project-x/content/empty.md")[2]
+        (made.content_dir / "image.bin").write_bytes(b"\xff\xfe\x00\x80")
+        assert "This file isn&#x27;t text" not in get(url, "/shop/symphonies/project-x/content/image.bin")[2]
+        assert "This file isn't text, so it isn't shown." in get(url, "/shop/symphonies/project-x/content/image.bin")[2]
+
+    def test_a_long_content_file_is_cut(self, url, project, monkeypatch):
+        made, _ = project
+        monkeypatch.setattr(ui.pages, "MAX_FILE", 4)
+        (made.content_dir / "long.md").write_text("abcdefgh")
+        page = get(url, "/shop/symphonies/project-x/content/long.md")[2]
+        assert "<pre>abcd</pre>" in page and "The first 4 of its 8 characters." in page
+
+    @pytest.mark.parametrize("path", [
+        "/shop/symphonies/nothing",                                   # no such symphony
+        "/shop/symphonies/..",                                        # not a name a symphony can have
+        "/shop/symphonies/project-x/content/missing.md",              # no such file
+        "/shop/symphonies/project-x/content/..%2Fsymphony.json",      # outside content/
+        "/shop/symphonies/project-x/content/escape.md",               # a shortcut in content/ pointing outside it
+        "/shop/symphonies/project-x/sessions/2026-01-01T00-00-00_x_0000",
+        "/shop/symphonies/project-x/content",
+        "/shop/symphonies/project-x/other/thing",
+    ])
+    def test_what_isnt_there(self, url, project, path, tmp_path):
+        made, _ = project
+        (tmp_path / "secret.txt").write_text("TOP SECRET")
+        (made.content_dir / "escape.md").symlink_to(tmp_path / "secret.txt")
+        status, _, page = get(url, path)
+        assert status == 404 and "TOP SECRET" not in page and '"agents"' not in page
 
 
 class TestRefusals:
     def test_an_app_without_records(self, url, logged):
         status, _, page = get(url, "/nobody")
-        assert status == 404 and "There&#x27;s no app called &#x27;nobody&#x27; with records." in page
+        assert status == 404 and "There&#x27;s no app called &#x27;nobody&#x27;." in page
         assert '<a href="/jewels">jewels</a>' in page  # still a page you can leave by
 
     def test_a_page_that_doesnt_exist(self, url, logged):

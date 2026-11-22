@@ -267,3 +267,25 @@ class TestLinks:
         symphony = make()
         del symphony.meta["links"]
         assert symphony.links == [] and "### Its links" in symphony.overview()
+
+
+class TestFilesAndApps:
+    def test_files_are_the_content_other_than_the_guide(self, tmp_path):
+        from orchestra.symphony import Symphony, apps
+        assert apps() == []
+        symphony = Symphony.create("project-x", app="shop", agents=["a"], conductor="# X\n")
+        (symphony.content_dir / "plan.md").write_text("p")
+        (symphony.static_dir / "rules.md").write_text("r")
+        assert symphony.files() == ["plan.md", "static/rules.md"]
+        assert symphony.content_file("static/rules.md").read_text() == "r"
+        assert symphony.created == symphony.meta["created"]
+        assert apps() == ["shop"]
+
+    @pytest.mark.parametrize("path", ["missing.md", "../symphony.json", "static", "escape.md", "/etc/hosts"])
+    def test_a_content_file_must_be_a_file_inside_content(self, tmp_path, path):
+        from orchestra.symphony import Symphony
+        symphony = Symphony.create("project-x", app="shop", agents=["a"], conductor="# X\n")
+        (tmp_path / "secret.txt").write_text("s")
+        (symphony.content_dir / "escape.md").symlink_to(tmp_path / "secret.txt")
+        with pytest.raises(FileNotFoundError, match="has no content file"):
+            symphony.content_file(path)

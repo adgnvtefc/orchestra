@@ -319,7 +319,9 @@ A web page that shows what orchestra holds: every app with its totals, and an ap
 calls (what was asked, tokens, time, and whether it failed or was cut off). Click a call to
 open it: everything that was sent, the model's thinking and answer, and the record as stored.
 The Sessions tab lists an app's sessions; a session's page shows it turn by turn: what was
-asked, then each model call and tool run in the order they happened.
+asked, then each model call and tool run in the order they happened. The Symphonies tab lists
+its symphonies; a symphony's page shows its `CONDUCTOR.md`, its content files (click one to
+read it), its links, and its sessions.
 It only shows: it starts nothing and changes nothing. `/health` answers `ok`.
 
 It reads `~/.orchestra/` each time a page is opened, so it's always current. There's no
