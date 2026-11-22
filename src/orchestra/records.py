@@ -3,7 +3,10 @@
 This file *is* the record format, and the only code that writes it. Every record has
 the same envelope; what's left depends on its kind:
 
-    "chat"   a model call (calls.chat): request, response, usage
+    "chat"   a model call (calls.chat): request, response, usage. The request is what was sent,
+             except that an image sent inside it (a "data:" URL) is replaced by a line saying
+             what it was, "[image/jpeg, 48 KB, not kept]", unless the caller asked to keep it
+             (without_images): photos people upload don't belong in a log.
     "tool"   a tool run (agent._run_tool): tool_call_id, approval (policy.Approval, or null
              if it never got that far), result. Its parent is the chat record that asked
              for it, which holds the tool's name and arguments.
@@ -39,7 +42,7 @@ import os
 import re
 import secrets
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -190,6 +193,39 @@ def summarize(records: Iterable[dict]) -> dict:
                 totals["tokens"][key] += (record.get("usage") or {}).get(key, 0)
     totals["seconds"] = round(totals["seconds"], 3)
     return totals
+
+
+def without_images(messages: Sequence[dict], note: str = "not kept") -> list[dict]:
+    """`messages` with every image that's inside them replaced by a line saying what it was:
+    "[image/jpeg, 48 KB, not kept]". Nothing given is changed: a message with an image is copied.
+
+    Only an image sent as data (an image_url part whose URL starts "data:") is replaced; a
+    link to an image somewhere is a reference, not the image, and stays. `note`: the line's
+    last words ("not shown", for showing a record whose images were kept).
+    """
+    cleaned = []
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, list) and any(_inline_image(part) for part in content):
+            content = [{**part, "image_url": {**part["image_url"], "url": _image_line(part["image_url"]["url"], note)}}
+                       if _inline_image(part) else part for part in content]
+            message = {**message, "content": content}
+        cleaned.append(message)
+    return cleaned
+
+
+def _inline_image(part: object) -> bool:
+    """Whether a content part is an image sent as data: {"type": "image_url", "image_url": {"url": "data:..."}}."""
+    url = part.get("image_url", {}).get("url") if isinstance(part, dict) and isinstance(part.get("image_url"), dict) else None
+    return isinstance(url, str) and url.startswith("data:")
+
+
+def _image_line(url: str, note: str) -> str:
+    """"data:image/jpeg;base64,/9j/4AAQ..." -> "[image/jpeg, 48 KB, not kept]": its type and size, not its data."""
+    header, _, data = url[len("data:"):].partition(",")
+    kind = header.split(";")[0] or "data"
+    size = len(data) * 3 // 4 if header.endswith(";base64") else len(data)  # base64 writes 3 bytes as 4 characters
+    return f"[{kind}, {max(1, round(size / 1024)):,} KB, {note}]"
 
 
 def asked(record: dict) -> str:

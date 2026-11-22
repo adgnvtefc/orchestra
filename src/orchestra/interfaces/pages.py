@@ -146,6 +146,8 @@ def call(app: str, apps: list[str], record: dict, parent: dict | None) -> str:
         body = f'<div class="block bad"><span class=label>Error</span><pre>{e(record["error"])}</pre></div>' + body
     if record["metadata"]:
         body += f"<h2>The app's own notes (metadata)</h2><div class=block><pre>{e(_json(record['metadata']))}</pre></div>"
+    if record["kind"] == "chat":  # as stored, but for images kept inside it: megabytes of data nobody can read
+        record = {**record, "request": {**record["request"], "messages": records.without_images(record["request"]["messages"], "not shown")}}
     body += f"<h2>The whole record</h2><details class=block><summary>As stored</summary><pre>{e(_json(record))}</pre></details>"
     return page(record["id"], apps, head + body, app)
 
@@ -154,7 +156,7 @@ def _sent(request: dict) -> str:
     """A model call's request: each message in order (the system prompt folded shut: it's
     long and the same every call), then the tools it offered, if any."""
     blocks = []
-    for message in request["messages"]:
+    for message in records.without_images(request["messages"], "not shown"):  # a kept image is data, not something to read
         role, text = message.get("role", "?"), _content(message)
         for asked in message.get("tool_calls") or []:
             text += f"\n→ {asked['function']['name']} {asked['function']['arguments']}"

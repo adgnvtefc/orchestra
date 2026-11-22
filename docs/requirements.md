@@ -37,6 +37,7 @@ they're kept working, not extended, until an app needs them.
 |---|---|---|
 | R4 | Every model call and tool run is recorded under its app, unless it's ephemeral (R5). Record format: [records.py](../src/orchestra/records.py). | ✅ |
 | R5 | **Ephemeral** chats and sessions leave no record in orchestra: no log lines, no session files, no trace, and no scratchpad left behind. (What they do to a real workspace stays: that's the work.) | ✅ chats (`chat(ephemeral=True)`, `/<app>/ephemeral/v1`) and sessions (`new_conversation(ephemeral=True)`: a temporary folder outside orchestra, removed by `end()`, or when dropped, or at exit; a crash leaves it to the system's temp cleanup) |
+| R30 | **Images sent inside a call aren't kept in its record** (a photo someone uploaded, say): the model gets the image, the record keeps a line saying what it was (`[image/jpeg, 48 KB, not kept]`) and everything else. This is the default, so privacy never depends on a call remembering to ask; a call can keep them. | ✅ `chat()` and the gateway; `chat(..., keep_images=True)` keeps them. A session's saved conversation still holds its images (it re-sends them each turn) |
 | R6 | Symphonies are never ephemeral. | ✅ there's no way to make one |
 
 ## Sessions and symphonies

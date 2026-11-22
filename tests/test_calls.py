@@ -154,3 +154,31 @@ def test_a_server_error_in_a_200_is_recorded_with_the_servers_words(orchestra_di
         ask(FakeClient([failed(INCOMPLETE_TOOL_CALL)]))
     (record,) = read_log(orchestra_dir, "jewels")
     assert record["error"] == "ServerError: Model output contains an unrecoverable tool call. (incomplete_tool_call)"
+
+
+class TestImages:
+    PHOTO = "data:image/jpeg;base64," + "A" * 65536
+    WITH_PHOTO = [{"role": "user", "content": [{"type": "text", "text": "What is this?"},
+                                               {"type": "image_url", "image_url": {"url": PHOTO}}]}]
+
+    def test_the_model_gets_the_image_and_the_record_doesnt_keep_it(self, orchestra_dir):
+        client = FakeClient([reply("A cat.")])
+        answer = ask(client, messages=self.WITH_PHOTO, metadata={"photo": True})
+        assert client.requests[0]["messages"] == self.WITH_PHOTO  # sent whole
+        (record,) = read_log(orchestra_dir, "jewels")
+        assert record["request"]["messages"][0]["content"] == [
+            {"type": "text", "text": "What is this?"}, {"type": "image_url", "image_url": {"url": "[image/jpeg, 48 KB, not kept]"}}]
+        assert "AAAA" not in str(record)  # nowhere in the record
+        assert (record["response"]["content"], record["metadata"], answer.content) == ("A cat.", {"photo": True}, "A cat.")
+        assert self.WITH_PHOTO[0]["content"][1]["image_url"]["url"] == self.PHOTO  # the caller's own messages are untouched
+
+    def test_a_failed_call_doesnt_keep_it_either(self, orchestra_dir):
+        with pytest.raises(RuntimeError):
+            ask(FakeClient([RuntimeError("down")]), messages=self.WITH_PHOTO)
+        (record,) = read_log(orchestra_dir, "jewels")
+        assert record["error"] == "RuntimeError: down" and "AAAA" not in str(record)
+
+    def test_kept_when_asked(self, orchestra_dir):
+        ask(FakeClient([reply("A cat.")]), app="better-pixels", messages=self.WITH_PHOTO, keep_images=True)
+        (record,) = read_log(orchestra_dir, "better-pixels")
+        assert record["request"]["messages"] == self.WITH_PHOTO

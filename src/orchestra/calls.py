@@ -8,8 +8,11 @@ Recording lives inside the call, not next to it, so no call can happen unrecorde
 record (format in records.py) holds the full request, so each one is a complete example
 on its own: exactly what the model was sent, and everything it sent back.
 
-The one exception is asked for, never assumed: chat(..., ephemeral=True) leaves no record
-at all (requirement R5). Its reply's id is None.
+Two exceptions. Images sent inside a request (a photo someone uploaded, say) reach the model
+but aren't kept in the record: a line saying what each was takes its place. That's the
+default, so a private photo never depends on a call remembering to ask; chat(...,
+keep_images=True) keeps them (requirement R30). And chat(..., ephemeral=True) leaves no
+record at all (requirement R5): asked for, never assumed. Its reply's id is None.
 
 This module knows nothing about the model server: talking to it, and what its responses
 look like, is the provider's (providers/omlx.py).
@@ -57,7 +60,7 @@ class Reply:
 def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float | None = None,
          max_tokens: int | None = None, tools: list[dict] | None = None, metadata: dict | None = None,
          parent: str | None = None, session: str | None = None, symphony: str | None = None,
-         ephemeral: bool = False) -> Reply:
+         ephemeral: bool = False, keep_images: bool = False) -> Reply:
     """Send `messages` to `model`, record the call under `app`, and return the reply.
 
     `metadata` is yours: any JSON-storable dict, kept with the record and never read here.
@@ -66,11 +69,15 @@ def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float |
 
     A failed call is recorded too, with its error, and then raised.
 
+    An image inside `messages` (an image_url part holding the image itself, as a "data:" URL)
+    is sent to the model as given, but the record keeps only a line saying what it was:
+    "[image/jpeg, 48 KB, not kept]". `keep_images=True` records it whole.
+
     `ephemeral=True`: nothing is recorded, not even a failure; everything else is the same
     (the app and metadata are still checked, so a mistake fails the same way either way).
     """
     record = records.start("chat", app=app, metadata=metadata, parent=parent, session=session, symphony=symphony)
-    # Exactly what's sent, and recorded as such. Unset options are left out, so the server's defaults apply.
+    # Exactly what's sent. Unset options are left out, so the server's defaults apply.
     request = {"model": model, "messages": list(messages)}
     if temperature is not None:
         request["temperature"] = temperature
@@ -78,7 +85,8 @@ def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float |
         request["max_tokens"] = max_tokens
     if tools:  # some servers reject an empty tools list
         request["tools"] = tools
-    record["request"] = request
+    # Recorded as sent, but for images inside it (records.without_images), unless they're to be kept.
+    record["request"] = request if keep_images else {**request, "messages": records.without_images(request["messages"])}
 
     started = time.monotonic()
     try:

@@ -390,7 +390,7 @@ both with the record and never reads them.
 flowchart LR
     app(["an app<br/>chat(app=, model=, messages=, metadata=)"]) --> start["records.start<br/>check app + metadata<br/>(fails before any model time)"]
     start --> send["providers.send()<br/>talks to oMLX, returns plain dicts"]
-    send -->|reply| ok["record: request, response<br/>(reasoning too), usage"]
+    send -->|reply| ok["record: request (images inside it<br/>replaced by a line), response<br/>(reasoning too), usage"]
     send -->|error, Ctrl-C| bad["record: request + error"]
     ok --> save["records.save<br/>&lt;app&gt;/log/&lt;day&gt;.jsonl"]
     bad --> save
@@ -398,8 +398,12 @@ flowchart LR
     bad -.->|then raised| app
 ```
 
-- **One record = one model call,** holding the full request (exactly what was sent), so each
+- **One record = one model call,** holding the full request (what was sent, except images: below), so each
   record is a complete example on its own: for tracking now, for training later.
+- **Images aren't kept** (R30): an image sent inside the messages (an `image_url` part with a `data:`
+  URL) goes to the model as given, and the record gets `[image/jpeg, 48 KB, not kept]` in its place
+  (`records.without_images`). `chat(..., keep_images=True)` records it whole. The UI uses the same
+  function to show older records that did keep images, so a page never dumps megabytes of data.
 - **`records.py` owns the format** and is the only code that writes it. Every record has
   the same envelope (`v`, `id`, `parent`, `session`, `symphony`, `app`, `kind`, `time`, `seconds`,
   `error`, `metadata`, `orchestra`). Format version 2 added `symphony`. `kind: "chat"` adds `request`, `response`, `usage`;

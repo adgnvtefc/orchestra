@@ -146,6 +146,14 @@ class TestOneCall:
         record = chat_record(session="s1")
         assert 'Session <b><a href="/jewels/sessions/s1"><u>s1</u></a></b>' in get(url, f"/jewels/calls/{record['id']}")[2]
 
+    def test_an_image_kept_in_a_record_is_named_not_dumped(self, url):
+        photo = "data:image/jpeg;base64," + "A" * 65536
+        record = chat_record(request={"model": "m", "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "What is this?"}, {"type": "image_url", "image_url": {"url": photo}}]}]})
+        page = get(url, f"/jewels/calls/{record['id']}")[2]
+        assert page.count("[image/jpeg, 48 KB, not shown]") == 2 and "AAAA" not in page  # in the messages and in "as stored"
+        assert "What is this?" in get(url, "/jewels")[2]  # the row still says what was asked
+
     def test_a_failed_call(self, url, logged):
         page = get(url, f"/textbot/calls/{logged[2]['id']}")[2]
         assert '<span class="pill bad">error</span></h1>' in page

@@ -225,3 +225,37 @@ class TestAskedAndOutcome:
         assert records.tool_call({**tool, "tool_call_id": "c9"}, parent) is None
         assert records.tool_call(tool, None) is None
         assert records.tool_call(tool, chat_record(error="x", response=None)) is None
+
+
+PHOTO = "data:image/jpeg;base64," + "A" * 65536  # 65,536 base64 characters are 49,152 bytes: 48 KB
+
+
+class TestWithoutImages:
+    def test_an_image_sent_as_data_becomes_a_line_saying_what_it_was(self):
+        messages = [{"role": "system", "content": "Describe photos."},
+                    {"role": "user", "content": [{"type": "text", "text": "What is this?"},
+                                                 {"type": "image_url", "image_url": {"url": PHOTO, "detail": "low"}}]}]
+        cleaned = records.without_images(messages)
+        assert cleaned[0] is messages[0]  # a message without an image is passed through as it is
+        assert cleaned[1]["content"] == [{"type": "text", "text": "What is this?"},
+                                         {"type": "image_url", "image_url": {"url": "[image/jpeg, 48 KB, not kept]", "detail": "low"}}]
+        assert messages[1]["content"][1]["image_url"]["url"] == PHOTO  # what was given is untouched
+
+    def test_a_link_to_an_image_stays(self):
+        messages = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://example.com/cat.png"}}]}]
+        assert records.without_images(messages) == messages
+
+    @pytest.mark.parametrize("url, line", [
+        ("data:image/png;base64,AAAA", "[image/png, 1 KB, not shown]"),        # tiny: never "0 KB"
+        ("data:image/svg+xml,<svg>" + "x" * 2043 + "</svg>", "[image/svg+xml, 2 KB, not shown]"),  # not base64: its length
+        ("data:;base64," + "A" * 4096, "[data, 3 KB, not shown]"),            # no type given
+    ])
+    def test_the_line(self, url, line):
+        (message,) = records.without_images([{"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}}]}], "not shown")
+        assert message["content"][0]["image_url"]["url"] == line
+
+    def test_content_that_isnt_parts_or_isnt_well_formed_is_left_alone(self):
+        messages = [{"role": "user", "content": "data:image/png;base64,AAAA"}, {"role": "assistant", "content": None},
+                    {"role": "user", "content": ["text", {"type": "image_url", "image_url": "data:image/png;base64,AAAA"},
+                                                 {"type": "image_url", "image_url": {"url": None}}, {"type": "text", "text": "hi"}]}]
+        assert records.without_images(messages) == messages

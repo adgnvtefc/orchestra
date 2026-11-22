@@ -86,6 +86,14 @@ record's id (like `reply.id`). `metadata` is the same as `chat()`'s: kept, never
 The gateway takes `model`, `messages`, `temperature`, `max_tokens`, `tools`, `metadata`, and
 `stream: false`; anything else is refused with a 400 that says so. Details: the README.
 
+**Images aren't kept.** An image you send inside a message (an `image_url` part holding the
+image itself, as a `data:` URL) goes to the model as given, but the record keeps only a line
+saying what it was: `[image/jpeg, 48 KB, not kept]`. The text, the reply, usage and your
+metadata are recorded as always. You don't have to do anything: this is the default, through
+`chat()` and the gateway alike. To keep images in the record (generated ones you want to
+study later, say): `chat(..., keep_images=True)`. A link to an image (`https://...`) is
+recorded as it is.
+
 **Calls that shouldn't be kept: ephemeral.** `chat(..., ephemeral=True)`, or the gateway path
 `/<app>/ephemeral/v1`, makes the call and keeps nothing: no record, no log line (the gateway
 leaves it out of its own log too), and `reply.id` is `None`. It's opt-in per call; the default

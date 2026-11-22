@@ -245,13 +245,17 @@ reply = chat(
     temperature=0.4,                               # optional: temperature, max_tokens, tools
     metadata={"job": job_id},                      # optional: any JSON-storable dict, kept as given
     ephemeral=False,                               # optional: True records nothing at all (reply.id is None)
+    keep_images=False,                             # optional: True keeps images sent in the messages in the record
 )
 reply.content, reply.reasoning, reply.tool_calls, reply.usage, reply.id
 ```
 
 Each call becomes one line in `~/.orchestra/<app>/log/<day>.jsonl`: the full request,
 the full response (reasoning included), token usage, timing, your `metadata`, and which
-orchestra code ran. A failed call is recorded with its error, then raised. The record
+orchestra code ran. One thing is left out: an image sent inside the messages (a photo someone
+uploaded) reaches the model, but the record keeps only a line saying what it was,
+`[image/jpeg, 48 KB, not kept]`, unless the call says `keep_images=True`.
+A failed call is recorded with its error, then raised. The record
 format is described in `src/orchestra/records.py`. Agents' calls are recorded the same way,
 under the app passed to `new_conversation`. The full guide for apps: [docs/for-apps.md](docs/for-apps.md).
 
@@ -384,6 +388,14 @@ always comes from the folder the session was created in).
 - **The UI doesn't show sessions from before apps** (the 38 in `~/.orchestra/sessions/`, from October):
   they belong to no app and have the old one-file-per-turn traces.
 - **The UI isn't always on or registered with monitor-hub yet:** it's started by hand (`orchestra ui`).
+- **Images in a session's saved conversation are kept:** records leave images out, but an agent session
+  re-sends its whole conversation each turn, so `messages.jsonl` has to hold any image in it. No app
+  sends images in a session today.
+- **Images recorded before 2026-11-22 are still there:** better-pixels' log holds 4,031 of them (about
+  10 MB). From now on its images aren't kept either, unless its calls say `keep_images=True`.
+- **The model server keeps its own prompt cache** (`~/.omlx/cache`, up to 50 GB): not the image, but
+  the model's internal state after reading a prompt. Its log (`~/.omlx/logs`) doesn't hold request
+  content (checked with a real image call).
 - **No catseye events:** the gateway and `chat()` aren't used by people directly, and every
   call is already recorded in `~/.orchestra/`, in more detail than an event could hold.
 - **`~/.orchestra` was readable by other accounts** (folder `755`, records `644`) until
