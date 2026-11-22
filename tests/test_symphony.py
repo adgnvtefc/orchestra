@@ -141,7 +141,8 @@ class TestOverview:
         assert "### Its folders\n" in text
         for name in ("content/", "static/", "sessions/", "scratch/"):
             assert f"- {name}: " in text
-        assert "each folder's path is in a variable named after it: $CONTENT, $STATIC, $SESSIONS, $SCRATCH." in text
+        assert 'runs in a folder that holds these folders, so the same paths work in a command\n("cat content/plan.md")' in text
+        assert "each folder's full path is also in a variable named after it ($CONTENT, $STATIC, $SESSIONS, $SCRATCH)." in text
 
     def test_lists_files_but_doesnt_open_them(self):
         symphony = make()

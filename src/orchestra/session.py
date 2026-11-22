@@ -10,6 +10,8 @@ On disk, one folder per session:
     sessions/<id>/messages.jsonl    the conversation, one message per line, appended as it happens
     sessions/<id>/trace.jsonl       the session's history, in order: each turn's events (tracer.py)
     sessions/<id>/workspace/        where the agent works, unless the session was given another folder
+    sessions/<id>/folders/          a symphony session's only: where its commands run, a shortcut to each
+                                    of its named folders (made by the bash tool; removed with its scratch)
 
 A turn is one instruction plus everything the agent does about it: one run of the loop.
 The trace's turn_start lines are the *only* record of which turns happened. Writing
@@ -101,6 +103,12 @@ class Session:
         """The folder this session's tools work in. Fixed at creation, so a resumed session
         keeps working on the same files."""
         return Path(self.meta["workspace"])
+
+    @property
+    def folders_dir(self) -> Path:
+        """Where a symphony session's commands run: a folder of shortcuts to its named folders
+        (the bash tool makes it, shell.py). Not part of the conversation: removed with its scratch."""
+        return self.dir / "folders"
 
     @property
     def config_root(self) -> Path | None:
@@ -231,9 +239,13 @@ class Session:
 
     def clear_scratch(self) -> bool:
         """Delete a symphony session's scratch folder (R28): its own workspace/, never a folder it
-        was given. The conversation and trace stay. Returns whether anything was deleted."""
+        was given; and the shortcuts its commands ran among. The conversation and trace stay.
+        Returns whether any scratch was deleted."""
+        if not self.symphony:
+            return False
+        shutil.rmtree(self.folders_dir, ignore_errors=True)  # shortcuts only: rmtree never follows them
         own = self.dir / "workspace"
-        if not self.symphony or self.workspace.resolve() != own.resolve() or not own.exists():
+        if self.workspace.resolve() != own.resolve() or not own.exists():
             return False
         shutil.rmtree(own)
         return True

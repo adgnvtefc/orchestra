@@ -701,6 +701,19 @@ class TestEnd:
         assert (night.content_dir / "plan.md").read_text() == "p"  # content is the symphony's: kept
         assert (conv.session.dir / "messages.jsonl").exists() and conv.session.trace_path.exists()
 
+    def test_deletes_the_shortcuts_its_commands_ran_among(self, night, agents_dir, monkeypatch):
+        write_agent(agents_dir, "builder", tools=["bash"])
+        (night.content_dir / "plan.md").write_text("the plan\n")
+        client = FakeClient([reply(tool_calls=[call("bash", {"command": "cat content/plan.md"})]), reply("done")])
+        use_model(monkeypatch, client)
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night, approver=YES)
+        conv.turn("read the plan")
+        assert conv.session.messages[-2]["content"].startswith("the plan")  # the file tools' path, in a command
+        assert sorted(p.name for p in conv.session.folders_dir.iterdir()) == ["content", "scratch", "sessions", "static"]
+        conv.end()
+        assert not conv.session.folders_dir.exists()
+        assert (night.content_dir / "plan.md").exists()  # the shortcut went, not what it pointed to
+
     def test_an_ended_session_can_be_resumed_with_an_empty_scratch(self, night, monkeypatch):
         use_model(monkeypatch, FakeClient([reply("one")]))
         conv = orchestrator.new_conversation("builder", app="chaos", symphony=night)

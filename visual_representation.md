@@ -581,7 +581,9 @@ content, and links to things outside orchestra (requirements.md, R8 and R18-R28)
   | `sessions/` | past sessions | read only |
   | `scratch/` | this session's own folder | read and change; not part of the symphony, deleted by `conv.end()` |
 
-  Bash runs in `scratch/` and finds the others as `$CONTENT`, `$STATIC`, `$SESSIONS`, `$SCRATCH`. Its
+  Bash takes the same paths: it runs in the session's `folders/`, which holds a shortcut (symlink) to
+  each folder by name, so `cat content/plan.md` works (the bash tool makes them; `conv.end()` removes
+  them). After a `cd`, each folder's full path is also in a variable: `$CONTENT`, `$SCRATCH`, ... Its
   sandbox follows the same rule as the file tools: the most specific folder holding a path decides,
   so `$CONTENT/static/...` is still read-only, and the session's own scratch (inside `sessions/`) is
   still writable. The rest of your home folder stays unreadable, as for any session.
@@ -594,7 +596,7 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 
 - **textbot and chaos through the gateway.** (jewels and better-pixels already use `chat()`.)
 - **The agent builder** (R26): models, skills, tools, and prompts put together into agents, versioned.
-- **Symphony follow-ups:** bash and the file tools naming folders the same way; several sessions at once.
+- **Symphony follow-ups:** several sessions at once.
 - **More ways to read records:** a session as a tree of its records; search.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.

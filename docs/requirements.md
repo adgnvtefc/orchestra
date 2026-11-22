@@ -45,7 +45,7 @@ they're kept working, not extended, until an app needs them.
 |---|---|---|
 | R7 | A **session** is exactly one conversation, with its trace. | ✅ |
 | R8 | A **symphony** is a long-lived folder of three things: its **sessions**, its own **content**, and **links** to things outside orchestra. It's general: any app can use one, and orchestra doesn't know what it's for. (A textbot contact, a coding project, a chaos night, a study course are all symphonies.) | ✅ |
-| R19 | A symphony **owns its content**: files that last as long as it does and are deleted with it. Agents read and change them directly with tools, whenever they decide to; the app can read and write them too. | ✅ `read_file`/`write_file` as `content/...`, bash as `$CONTENT/...` |
+| R19 | A symphony **owns its content**: files that last as long as it does and are deleted with it. Agents read and change them directly with tools, whenever they decide to; the app can read and write them too. | ✅ `content/...` for `read_file`/`write_file` and in bash commands alike |
 | R27 | Content can be **static**: files in `content/static/` that agents can read but never change (only the app writes them), e.g. rules or source documents. | ✅ refused by the file tools and by bash's sandbox, whichever path reaches it (an unsandboxed bash can write it: that's what unsandboxed means) |
 | R28 | A symphony session's **scratch** folder is temporary: drafts and work that shouldn't last. It isn't part of the symphony's content, and it's deleted when the app ends the session (`conv.end()`). | ✅ |
 | R20 | Every symphony has a **`CONDUCTOR.md`**: the guide to how the symphony works and what it contains. The app writes the first version when the symphony is created; agents keep it current as content changes. It's loaded into every session, so it stays short. | ✅ agents change it with their file tools, and the overview asks them to keep it current |
@@ -181,8 +181,10 @@ One commit each; each leaves everything working.
    (read and change), `static/` (read only), `sessions/` (past sessions, read only), and `scratch/`
    (temporary). 5a ✅: tools learn named folders (`Folder`; a write into a read-only folder is refused
    whichever name reaches it). 5b-i ✅: a symphony session's `read_file`/`write_file` see the four, and
-   its overview explains them. 5b-ii ✅: bash reaches them too, as `$CONTENT` etc.; the sandbox lets it
+   its overview explains them. 5b-ii ✅: bash reaches them too; the sandbox lets it
    write content/ and scratch, never static/ or other sessions. In both, the most specific folder decides.
+   5b-iii ✅: bash takes the file tools' paths (`cat content/plan.md`): it runs in a folder of shortcuts
+   to the session's folders; each one's full path is also in a variable (`$CONTENT`).
    5c ✅: `conv.end()` deletes a symphony session's scratch (Q16).
 6. **Links** (R18). 6a ✅: links stored in `symphony.json`, checked when added, listed in the overview;
    kinds `folder` and `file` (`links.py`). 6b ✅: agents open them (`open_link`; folder links are named

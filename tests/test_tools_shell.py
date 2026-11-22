@@ -6,6 +6,8 @@ import time
 import uuid
 from pathlib import Path
 
+import pytest
+
 from orchestra.tools.base import MAX_OUTPUT_CHARS
 from orchestra import sandbox
 from orchestra.sandbox import Seatbelt, Unsandboxed
@@ -154,13 +156,61 @@ class TestSandboxed:
 
 
 class TestNamedFolders:
-    def test_each_folders_path_is_a_variable(self, tmp_path):
-        from orchestra.tools.base import Folder, ToolContext
-        content = tmp_path / "content"
-        ctx = ToolContext(workspace=tmp_path, sandbox=Unsandboxed(), folders=(Folder("content", content, writable=True),))
-        assert ctx.command_env()["CONTENT"] == str(content)
-        assert bash(ctx, "echo $CONTENT").startswith(str(content))
-        assert (ctx.writable_folders(), ctx.read_only_folders()) == ((content,), ())
+    """bash with named folders (a symphony session's): the paths the file tools take work in a command."""
+
+    @pytest.fixture
+    def named(self, tmp_path):
+        from orchestra.tools.base import Folder
+        content, static, scratch = tmp_path / "content", tmp_path / "content" / "static", tmp_path / "s1" / "workspace"
+        for folder in (static, scratch):
+            folder.mkdir(parents=True)
+        (content / "plan.md").write_text("the plan\n")
+        folders = (Folder("content", content, writable=True), Folder("static", static, writable=False),
+                   Folder("scratch", scratch, writable=True))
+        return ToolContext(workspace=scratch, sandbox=Unsandboxed(), folders=folders, folders_dir=tmp_path / "s1" / "folders")
+
+    def test_a_file_tool_path_works_in_a_command(self, named):
+        assert bash(named, "cat content/plan.md").startswith("the plan")
+        assert bash(named, "echo draft > scratch/draft.md && cat scratch/draft.md").startswith("draft")
+        assert (named.workspace / "draft.md").read_text() == "draft\n"
+
+    def test_it_runs_in_a_folder_that_holds_exactly_its_folders(self, named):
+        assert bash(named, "ls").splitlines()[:3] == ["content", "scratch", "static"]
+        assert bash(named, "pwd -P").splitlines()[0] == str(named.folders_dir.resolve())
+
+    def test_a_folder_added_later_gets_its_shortcut(self, named, tmp_path):
+        from dataclasses import replace
+        from orchestra.tools.base import Folder
+        bash(named, "true")
+        (tmp_path / "project").mkdir()
+        (tmp_path / "project" / "app.py").write_text("print(1)\n")
+        more = replace(named, folders=(*named.folders, Folder("code", tmp_path / "project", writable=True)))
+        assert bash(more, "cat code/app.py").startswith("print(1)")
+
+    def test_a_shortcut_that_points_elsewhere_is_replaced(self, named, tmp_path):
+        named.folders_dir.mkdir(parents=True)
+        (named.folders_dir / "content").symlink_to(tmp_path)  # stale: not where content is
+        assert bash(named, "cat content/plan.md").startswith("the plan")
+
+    def test_each_folders_full_path_is_also_a_variable(self, named):
+        content = named.folders[0].path
+        assert named.command_env()["CONTENT"] == str(content)
+        assert bash(named, "cd scratch && cat $CONTENT/plan.md").startswith("the plan")  # after a cd, the variable still works
+        assert (named.writable_folders(), named.read_only_folders()) == ((content, named.workspace), (content / "static",))
+
+    def test_with_nowhere_for_shortcuts_it_runs_in_the_workspace(self, named):
+        from dataclasses import replace
+        assert bash(replace(named, folders_dir=None), "pwd -P").splitlines()[0] == str(named.workspace.resolve())
 
     def test_without_folders_there_are_none(self, ctx):
         assert "CONTENT" not in ctx.command_env() and ctx.writable_folders() == ()
+
+    @pytest.mark.skipif(not sandbox.available(), reason="needs macOS sandbox-exec")
+    def test_the_sandbox_follows_a_shortcut_to_the_real_folder(self, named, tmp_path):
+        from dataclasses import replace
+        boxed = replace(named, sandbox=Seatbelt(home=tmp_path.resolve()))  # a stand-in home holding all of it
+        (named.folders[1].path / "rules.md").write_text("the rules\n")
+        assert bash(boxed, "echo more >> content/plan.md && cat content/plan.md static/rules.md").endswith("(exit code 0)")
+        assert "Operation not permitted" in bash(boxed, "echo x > static/rules.md")
+        assert "Operation not permitted" in bash(boxed, "echo x > content/static/rules.md")
+        assert "Operation not permitted" in bash(boxed, "echo x > beside-the-shortcuts.md")

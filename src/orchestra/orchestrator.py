@@ -262,7 +262,7 @@ def build_toolset(
     # the interface chose whether to sandbox; the session's environment says what its commands need
     context = ToolContext(
         workspace=session.workspace, env=session.environment_variables, sandbox=sandbox.with_rules(session.sandbox_rules),
-        folders=folders, links=links,
+        folders=folders, links=links, folders_dir=session.folders_dir if folders else None,
     )
     return Toolset(tools, Policy(approver), context, project.tools())
 

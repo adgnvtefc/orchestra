@@ -3,8 +3,30 @@
 import os
 import signal
 import subprocess
+from pathlib import Path
 
 from orchestra.tools.base import Tool, ToolContext, truncate
+
+
+def _working_dir(ctx: ToolContext) -> Path:
+    """Where a command runs: the workspace. With named folders (a symphony session's), a folder
+    holding a shortcut (symlink) to each one, by name, so the paths the file tools take work in a
+    command too: `cat content/plan.md`. Made here, on each call: cheap, and a folder added since
+    the last command (a new link) gets its shortcut.
+
+    The sandbox follows a shortcut to the real folder, so what's read-only stays read-only; and
+    nothing can be written beside the shortcuts, as no file-tool path can name a file there.
+    """
+    ctx.workspace.mkdir(parents=True, exist_ok=True)
+    if not ctx.folders or ctx.folders_dir is None:
+        return ctx.workspace
+    ctx.folders_dir.mkdir(parents=True, exist_ok=True)
+    for folder in ctx.folders:
+        shortcut = ctx.folders_dir / folder.name
+        if not shortcut.is_symlink() or shortcut.readlink() != folder.path:
+            shortcut.unlink(missing_ok=True)
+            shortcut.symlink_to(folder.path)
+    return ctx.folders_dir
 
 
 def bash(ctx: ToolContext, command: str, timeout: int = 30) -> str:
@@ -16,13 +38,13 @@ def bash(ctx: ToolContext, command: str, timeout: int = 30) -> str:
     The command sees only ctx.command_env(): allowlisted variables plus the environment's.
     Truncate huge output so one command can't flood the context window.
     """
-    ctx.workspace.mkdir(parents=True, exist_ok=True)
+    cwd = _working_dir(ctx)
     # a symphony session's named folders: writable ones may be written, read-only ones only read
     argv, sandbox_env = ctx.sandbox.prepare(command, ctx.workspace, writable=ctx.writable_folders(),
                                             read_only=ctx.read_only_folders())
     proc = subprocess.Popen(
         argv,
-        cwd=ctx.workspace,
+        cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

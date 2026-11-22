@@ -115,8 +115,9 @@ class Symphony:
             "### Its folders",
             "If you have file tools, they see these folders; every path starts with one's name (\"content/plan.md\"):",
             *(f"- {name}/: {what}" for name, _, what in FOLDERS),
-            "Bash, if you have it, runs in scratch/; each folder's path is in a variable named after it: "
-            + ", ".join(f"${folder_variable(name)}" for name, _, _ in FOLDERS) + ".",
+            "Bash, if you have it, runs in a folder that holds these folders, so the same paths work in a command",
+            "(\"cat content/plan.md\"). After a cd they don't: each folder's full path is also in a variable named after it ("
+            + ", ".join(f"${folder_variable(name)}" for name, _, _ in FOLDERS) + ").",
             "",
             "### Its links (things outside orchestra it points to)",
             "Open any of them with open_link, if you have it. A folder link is also one of your folders, by its name.",

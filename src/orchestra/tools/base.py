@@ -92,10 +92,14 @@ class ToolContext:
     # always. Given: every path starts with one of these folders' names (fs.py).
     folders: tuple[Folder, ...] = ()
     links: tuple[OpenableLink, ...] = ()  # what open_link can open (a symphony session's links)
+    # With folders: where bash runs. It holds a shortcut to each folder, by name, so a path the
+    # file tools take ("content/plan.md") is the same path in a command (shell.py makes them).
+    folders_dir: Path | None = None
 
     def command_env(self) -> dict[str, str]:
         """The environment shell commands run with: see command_env(). With named folders, each
-        one's path is in a variable named after it ($CONTENT, $STATIC, ...)."""
+        one's full path is also in a variable named after it ($CONTENT, $STATIC, ...): what still
+        works after a `cd`, when "content/plan.md" no longer does."""
         return {**command_env(self.env), **{folder_variable(f.name): str(f.path) for f in self.folders}}
 
     def writable_folders(self) -> tuple[Path, ...]:
