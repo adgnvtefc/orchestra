@@ -67,6 +67,15 @@ class Folder:
 
 
 @dataclass(frozen=True)
+class OpenableLink:
+    """A link the open_link tool can open by name: how to read it is decided by whoever builds
+    the context (a symphony session's: the link's kind, links.py). Tools never see kinds."""
+
+    name: str
+    read: Callable[[], str]
+
+
+@dataclass(frozen=True)
 class ToolContext:
     """What a tool call runs *in*, as opposed to what it was asked to do (the arguments).
 
@@ -82,6 +91,7 @@ class ToolContext:
     # Named folders (a symphony session's). Empty: every path is relative to the workspace, as
     # always. Given: every path starts with one of these folders' names (fs.py).
     folders: tuple[Folder, ...] = ()
+    links: tuple[OpenableLink, ...] = ()  # what open_link can open (a symphony session's links)
 
     def command_env(self) -> dict[str, str]:
         """The environment shell commands run with: see command_env(). With named folders, each

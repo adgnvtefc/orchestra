@@ -108,6 +108,7 @@ class Symphony:
             + ", ".join(f"${folder_variable(name)}" for name, _, _ in FOLDERS) + ".",
             "",
             "### Its links (things outside orchestra it points to)",
+            "Open any of them with open_link, if you have it. A folder link is also one of your folders, by its name.",
             *(_link_line(link) for link in self.links),
             *([] if self.links else ["(none yet)"]),
             "",

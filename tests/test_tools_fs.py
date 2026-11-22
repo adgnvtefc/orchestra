@@ -203,3 +203,16 @@ class TestNamedFolders:
     def test_without_folders_nothing_changes(self, ctx, workspace):
         (workspace / "a.txt").write_text("plain")
         assert read_file(ctx, "a.txt") == "plain"
+
+
+class TestOpenLink:
+    def test_reads_by_name_or_names_the_links_there_are(self, tmp_path):
+        from orchestra.sandbox import Unsandboxed
+        from orchestra.tools.base import OpenableLink, ToolContext
+        from orchestra.tools.builtin.open_link import open_link
+        ctx = ToolContext(workspace=tmp_path, sandbox=Unsandboxed(), links=(OpenableLink("brief", lambda: "the brief"),))
+        assert open_link(ctx, "brief") == "the brief"
+        with pytest.raises(ValueError, match=r"no link 'x' \(links: brief\)"):
+            open_link(ctx, "x")
+        with pytest.raises(ValueError, match=r"links: none"):
+            open_link(ToolContext(workspace=tmp_path, sandbox=Unsandboxed()), "x")

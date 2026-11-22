@@ -733,3 +733,81 @@ class TestEnd:
         conv = orchestrator.new_conversation("builder", app="chaos", symphony=night, workspace=project)
         conv.end()
         assert (project / "keep.txt").read_text() == "mine"
+
+
+class TestSymphonyLinks:
+    """A symphony session's links (step 6b): open_link reads any of them; a folder link is a named folder."""
+
+    @pytest.fixture
+    def project_dir(self, tmp_path):
+        folder = tmp_path / "jewels"
+        (folder / "src").mkdir(parents=True)
+        (folder / "src" / "app.py").write_text("print('hi')\n")
+        return folder.resolve()
+
+    @pytest.fixture
+    def night(self, agents_dir, project_dir, tmp_path):
+        from orchestra.links import FILE, FOLDER
+        from orchestra.symphony import Symphony
+        write_agent(agents_dir, "builder", tools=["read_file", "write_file", "open_link", "bash"])
+        (tmp_path / "brief.md").write_text("the brief")
+        night = Symphony.create("night-1", app="chaos", agents=["builder"], conductor="# Night 1\n")
+        night.add_link("jewels", FOLDER, str(project_dir), writable=True)
+        night.add_link("brief", FILE, str(tmp_path / "brief.md"))
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "guide.md").write_text("the guide\n")
+        night.add_link("docs", FOLDER, str(tmp_path / "docs"))  # a read-only folder link
+        return night
+
+    def conv(self, night, monkeypatch, replies):
+        fake = use_model(monkeypatch, FakeClient(replies))
+        return orchestrator.new_conversation("builder", app="chaos", symphony=night), fake
+
+    def test_folder_links_are_named_folders(self, night, monkeypatch, project_dir):
+        conv, _ = self.conv(night, monkeypatch, [])
+        folders = {f.name: (f.path, f.writable) for f in conv.toolset.context.folders}
+        assert folders["jewels"] == (project_dir, True) and folders["docs"][1] is False
+        assert "brief" not in folders  # a file link opens with open_link only
+        assert conv.toolset.context.command_env()["JEWELS"] == str(project_dir)
+
+    def test_an_agent_changes_a_writable_folder_link(self, night, monkeypatch, project_dir):
+        conv, _ = self.conv(night, monkeypatch, [reply(tool_calls=[call("write_file", {"path": "jewels/src/app.py", "content": "print('bye')\n"})]),
+                                                 reply("done")])
+        conv.turn("change the app")
+        assert (project_dir / "src" / "app.py").read_text() == "print('bye')\n"
+
+    def test_a_read_only_folder_link_refuses_writes(self, night, monkeypatch, tmp_path):
+        conv, fake = self.conv(night, monkeypatch, [reply(tool_calls=[call("write_file", {"path": "docs/guide.md", "content": "x"})]),
+                                                    reply("couldn't")])
+        conv.turn("change the guide")
+        assert "read-only" in fake.requests[1]["messages"][-1]["content"]
+        assert (tmp_path / "docs" / "guide.md").read_text() == "the guide\n"
+
+    def test_a_read_only_link_inside_a_writable_one_protects_its_part(self, night, monkeypatch, project_dir):
+        # the most specific folder decides: a read-only link to jewels/src keeps src/ safe
+        from orchestra.links import FOLDER
+        night.add_link("src", FOLDER, str(project_dir / "src"))
+        conv, fake = self.conv(night, monkeypatch, [reply(tool_calls=[call("write_file", {"path": "jewels/src/app.py", "content": "x"})]),
+                                                    reply("couldn't")])
+        conv.turn("change the app")
+        assert "src/, which is read-only" in fake.requests[1]["messages"][-1]["content"]
+        assert (project_dir / "src" / "app.py").read_text() == "print('hi')\n"
+
+    @pytest.mark.parametrize("name, shown", [("brief", "the brief"), ("jewels", "src/"), ("docs", "guide.md"),
+                                             ("nope", "no link 'nope' (links: jewels, brief, docs)")])
+    def test_open_link(self, night, monkeypatch, name, shown):
+        conv, fake = self.conv(night, monkeypatch, [reply(tool_calls=[call("open_link", {"name": name})]), reply("ok")])
+        conv.turn("open it")
+        assert shown in fake.requests[1]["messages"][-1]["content"]
+
+    def test_a_kind_this_app_doesnt_provide_is_listed_but_unreadable(self, night, monkeypatch):
+        from orchestra.links import LinkKind
+        night.add_link("thread", LinkKind("imessage", check=str, read=str), "chat-42")
+        conv, fake = self.conv(night, monkeypatch, [reply(tool_calls=[call("open_link", {"name": "thread"})]), reply("ok")])
+        conv.turn("open the thread")
+        assert "No reader for links of kind 'imessage'" in fake.requests[1]["messages"][-1]["content"]
+        assert "thread" not in {f.name for f in conv.toolset.context.folders}
+
+    def test_the_overview_says_how_to_open_them(self, night, monkeypatch):
+        conv, _ = self.conv(night, monkeypatch, [])
+        assert "Open any of them with open_link" in conv.session.messages[0]["content"]

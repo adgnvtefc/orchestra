@@ -369,6 +369,9 @@ always comes from the folder the session was created in).
   30 minutes to fail. Open question Q10 in `docs/requirements.md`.
 - **Model calls that bypass orchestra:** chaos (its own client) and textbot (until its
   `OMLX_BASE_URL` points at the gateway).
+- **In a symphony session, bash and the file tools name folders differently:** `code/calc.py` for
+  `read_file`, `$CODE/calc.py` for bash (which runs in scratch/). A real run showed the model
+  trying `code/calc.py` in bash first, then recovering. Shortcuts in scratch/ could make them match.
 - **One test is flaky** (`test_unique_within_a_second`, about 1 run in 50): it makes 50 session ids
   in one second, and 4 hex characters of randomness repeat that often. In real use, two sessions
   of the same agent started in the same second collide about once in 65,000 (the second fails to

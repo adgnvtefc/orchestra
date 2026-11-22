@@ -9,6 +9,7 @@ approver, which is how *they* ask a human. Nothing here imports an interface.
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from orchestra import records
@@ -20,8 +21,9 @@ from orchestra.provenance import agent_version
 from orchestra.sandbox import Seatbelt, Unsandboxed, default_sandbox
 from orchestra.providers import omlx
 from orchestra.session import Session
+from orchestra.links import available_link_kinds
 from orchestra.symphony import FOLDERS, Symphony
-from orchestra.tools import Folder, ToolContext, Toolset
+from orchestra.tools import Folder, OpenableLink, ToolContext, Toolset
 from orchestra.tracer import Tracer
 
 def sessions_dir(app: str) -> Path:
@@ -206,19 +208,34 @@ def build_toolset(
     session: Session, tools: list[str], approver: Approver, sandbox: Seatbelt | Unsandboxed, project: Project
 ) -> Toolset:
     """The tools for a turn of `session`: confined to its workspace, with its environment's variables.
-    A symphony's session also gets the symphony's folders (symphony.FOLDERS): its own workspace
-    is its scratch folder.
+    A symphony's session also gets the symphony's folders (symphony.FOLDERS; its own workspace is
+    its scratch folder) and its links: each opens with open_link, and a folder link is one more
+    named folder too, writable only if the link says so.
 
     Built from the session (not the config) so a resumed session works on the same folder
     with the same variables it started with.
     """
-    folders = ()
+    folders, links = (), ()
     if session.symphony:
-        paths = Symphony.open(session.symphony, app=session.app).folder_paths(scratch=session.workspace)
+        symphony = Symphony.open(session.symphony, app=session.app)
+        paths = symphony.folder_paths(scratch=session.workspace)
         folders = tuple(Folder(name, paths[name], writable) for name, writable, _ in FOLDERS)
+        kinds = available_link_kinds()
+        for link in symphony.links:
+            kind = kinds.get(link["kind"])
+            if kind is None:  # an app's own kind it hasn't given us: the link is listed, just unreadable
+                links += (OpenableLink(link["name"], partial(_no_reader, link["kind"])),)
+                continue
+            links += (OpenableLink(link["name"], partial(kind.read, link["target"])),)
+            if kind.folder:
+                folders += (Folder(link["name"], Path(link["target"]), link["writable"]),)
     # the interface chose whether to sandbox; the session's environment says what its commands need
     context = ToolContext(
         workspace=session.workspace, env=session.environment_variables, sandbox=sandbox.with_rules(session.sandbox_rules),
-        folders=folders,
+        folders=folders, links=links,
     )
     return Toolset(tools, Policy(approver), context, project.tools())
+
+
+def _no_reader(kind: str) -> str:
+    return f"No reader for links of kind {kind!r} here: the app that uses this symphony provides it."
