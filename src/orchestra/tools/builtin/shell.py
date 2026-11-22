@@ -17,7 +17,9 @@ def bash(ctx: ToolContext, command: str, timeout: int = 30) -> str:
     Truncate huge output so one command can't flood the context window.
     """
     ctx.workspace.mkdir(parents=True, exist_ok=True)
-    argv, sandbox_env = ctx.sandbox.prepare(command, ctx.workspace)
+    # a symphony session's named folders: writable ones may be written, read-only ones only read
+    argv, sandbox_env = ctx.sandbox.prepare(command, ctx.workspace, writable=ctx.writable_folders(),
+                                            read_only=ctx.read_only_folders())
     proc = subprocess.Popen(
         argv,
         cwd=ctx.workspace,

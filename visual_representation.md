@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-22, a symphony session's file tools see its folders by name (section 13)
+**Last updated:** 2026-11-22, a symphony session's bash reaches its folders too, inside the sandbox (section 13)
 
 ---
 
@@ -569,7 +569,10 @@ in small steps (requirements.md, "Symphony build steps").
   | `sessions/` | past sessions | read only |
   | `scratch/` | this session's own folder | read and change; not part of the symphony |
 
-  Bash still runs in `scratch/` only, until the sandbox lets it reach the others.
+  Bash runs in `scratch/` and finds the others as `$CONTENT`, `$STATIC`, `$SESSIONS`, `$SCRATCH`. Its
+  sandbox follows the same rule as the file tools: the most specific folder holding a path decides,
+  so `$CONTENT/static/...` is still read-only, and the session's own scratch (inside `sessions/`) is
+  still writable. The rest of your home folder stays unreadable, as for any session.
 
 ---
 

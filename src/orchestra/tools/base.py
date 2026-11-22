@@ -50,6 +50,11 @@ def command_env(variables: dict[str, str]) -> dict[str, str]:
     return env
 
 
+def folder_variable(name: str) -> str:
+    """The environment variable a folder's path is in, for shell commands: "content" -> "CONTENT"."""
+    return name.upper()
+
+
 @dataclass(frozen=True)
 class Folder:
     """A folder tools reach by name: with folders, a path like "content/plan.md" means plan.md
@@ -79,8 +84,15 @@ class ToolContext:
     folders: tuple[Folder, ...] = ()
 
     def command_env(self) -> dict[str, str]:
-        """The environment shell commands run with: see command_env()."""
-        return command_env(self.env)
+        """The environment shell commands run with: see command_env(). With named folders, each
+        one's path is in a variable named after it ($CONTENT, $STATIC, ...)."""
+        return {**command_env(self.env), **{folder_variable(f.name): str(f.path) for f in self.folders}}
+
+    def writable_folders(self) -> tuple[Path, ...]:
+        return tuple(f.path for f in self.folders if f.writable)
+
+    def read_only_folders(self) -> tuple[Path, ...]:
+        return tuple(f.path for f in self.folders if not f.writable)
 
 
 # makes so cannot modify after creation

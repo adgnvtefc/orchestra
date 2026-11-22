@@ -8,7 +8,7 @@ from pathlib import Path
 
 from orchestra.tools.base import MAX_OUTPUT_CHARS
 from orchestra import sandbox
-from orchestra.sandbox import Seatbelt
+from orchestra.sandbox import Seatbelt, Unsandboxed
 from orchestra.tools import ToolContext
 from orchestra.tools.base import ALLOWED_ENV, agent_env
 from orchestra.tools.builtin.shell import bash
@@ -151,3 +151,16 @@ class TestSandboxed:
 
     def test_timeout_still_kills(self, workspace):
         assert bash(self.sandboxed(workspace), "sleep 10", timeout=1) == "Command timed out after 1s and was killed."
+
+
+class TestNamedFolders:
+    def test_each_folders_path_is_a_variable(self, tmp_path):
+        from orchestra.tools.base import Folder, ToolContext
+        content = tmp_path / "content"
+        ctx = ToolContext(workspace=tmp_path, sandbox=Unsandboxed(), folders=(Folder("content", content, writable=True),))
+        assert ctx.command_env()["CONTENT"] == str(content)
+        assert bash(ctx, "echo $CONTENT").startswith(str(content))
+        assert (ctx.writable_folders(), ctx.read_only_folders()) == ((content,), ())
+
+    def test_without_folders_there_are_none(self, ctx):
+        assert "CONTENT" not in ctx.command_env() and ctx.writable_folders() == ()

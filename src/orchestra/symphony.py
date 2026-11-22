@@ -24,6 +24,7 @@ from pathlib import Path
 
 from orchestra import records
 from orchestra.session import describe_id
+from orchestra.tools.base import folder_variable
 
 SYMPHONY_FILE = "symphony.json"
 CONTENT_DIR = "content"
@@ -102,6 +103,8 @@ class Symphony:
             "### Its folders",
             "If you have file tools, they see these folders; every path starts with one's name (\"content/plan.md\"):",
             *(f"- {name}/: {what}" for name, _, what in FOLDERS),
+            "Bash, if you have it, runs in scratch/; each folder's path is in a variable named after it: "
+            + ", ".join(f"${folder_variable(name)}" for name, _, _ in FOLDERS) + ".",
             "",
             "### Its other files (in content/)",
             *_listed(files, MAX_LISTED_FILES, "file", newest_last=False),

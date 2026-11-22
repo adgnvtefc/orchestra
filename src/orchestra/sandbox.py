@@ -6,8 +6,9 @@ run on macOS, an environment's .venv works unchanged. (A container backend would
 second class here with the same prepare() method.)
 
 What a Seatbelt-sandboxed command can do:
-    write   only inside its workspace (and /dev, for /dev/null etc.); temp files go to
-            <workspace>/.tmp, via TMPDIR
+    write   only inside its workspace (and /dev, for /dev/null etc.), plus any extra writable
+            folders it's given (a symphony session's content/), never inside the read-only
+            ones it's given (static/); temp files go to <workspace>/.tmp, via TMPDIR
     read    everything outside your home folder (system files, tools, Homebrew), but inside
             home only the workspace and what the environment allows (rules.readable, e.g.
             uv's Pythons for python-dev). So: no ~/.ssh,
@@ -86,8 +87,10 @@ class Unsandboxed:
         """Nothing is confined, so there's nothing to loosen."""
         return self
 
-    def prepare(self, command: str, workspace: Path) -> tuple[list[str], dict[str, str]]:
-        """(argv to run, extra environment variables)"""
+    def prepare(self, command: str, workspace: Path, *, writable: tuple[Path, ...] = (),
+                read_only: tuple[Path, ...] = ()) -> tuple[list[str], dict[str, str]]:
+        """(argv to run, extra environment variables). Nothing is confined, so `writable` and
+        `read_only` change nothing: an unsandboxed command can write a read-only folder."""
         return ["/bin/sh", "-c", command], {}
 
 
@@ -108,14 +111,22 @@ class Seatbelt:
         """This sandbox, allowing what an environment's commands need."""
         return replace(self, network=rules.network, readable=rules.readable)
 
-    def prepare(self, command: str, workspace: Path) -> tuple[list[str], dict[str, str]]:
+    def prepare(self, command: str, workspace: Path, *, writable: tuple[Path, ...] = (),
+                read_only: tuple[Path, ...] = ()) -> tuple[list[str], dict[str, str]]:
         """(argv to run, extra environment variables): the command wrapped in sandbox-exec, and
-        TMPDIR pointed into the workspace, the one place it can write."""
+        TMPDIR pointed into the workspace.
+
+        `writable`: more folders it may write (and read); `read_only`: folders it may read but
+        never write. When one holds another, the more specific one decides (see seatbelt_profile).
+        """
         workspace = workspace.resolve()  # rules match real paths (macOS: /var is really /private/var)
         tmp = workspace / ".tmp"
         tmp.mkdir(exist_ok=True)
-        readable = tuple(p.resolve() for p in self.readable)
-        profile = seatbelt_profile(workspace, home=self.home.resolve(), network=self.network, readable=readable)
+        writable = tuple(p.resolve() for p in writable)
+        read_only = tuple(p.resolve() for p in read_only)
+        readable = tuple(p.resolve() for p in self.readable) + writable + read_only
+        profile = seatbelt_profile(workspace, home=self.home.resolve(), network=self.network, readable=readable,
+                                   writable=writable, read_only=read_only)
         return [str(SANDBOX_EXEC), "-p", profile, "/bin/sh", "-c", command], {"TMPDIR": str(tmp)}
 
 
@@ -123,20 +134,28 @@ def available() -> bool:
     return sys.platform == "darwin" and SANDBOX_EXEC.is_file()
 
 
-def seatbelt_profile(workspace: Path, *, home: Path, network: bool, readable: tuple[Path, ...] = ()) -> str:
+def seatbelt_profile(workspace: Path, *, home: Path, network: bool, readable: tuple[Path, ...] = (),
+                     writable: tuple[Path, ...] = (), read_only: tuple[Path, ...] = ()) -> str:
     """The sandbox-exec rules, in its own Scheme-like language. When rules overlap, the last
     matching one wins: so each "deny broadly" is followed by its "allow these exceptions".
+
+    Writes: the workspace and `writable` are allowed, `read_only` denied, in order of depth, so
+    the most specific folder holding a path decides (static/ inside a writable content/ stays
+    read-only; a workspace inside a read-only sessions/ stays writable).
 
     Reads are split in two: file-read-data (contents, and listing a folder) is what's denied
     in home; file-read-metadata (does it exist, size, dates) stays allowed. See the module
     docstring for why."""
     readable_in_home = [workspace, *readable]
+    folders = sorted([(workspace, True), *((p, True) for p in writable), *((p, False) for p in read_only)],
+                     key=lambda folder: len(folder[0].parts))  # deeper comes later, and so wins
     rules = [
         "(version 1)",
         "(allow default)",
-        # writes: nowhere, except the workspace and /dev (/dev/null, /dev/tty, ...)
+        # writes: nowhere, except /dev (/dev/null, /dev/tty, ...) and the folders below
         "(deny file-write*)",
-        f'(allow file-write* (subpath "{_q(workspace)}") (subpath "/dev"))',
+        '(allow file-write* (subpath "/dev"))',
+        *(f'({"allow" if ok else "deny"} file-write* (subpath "{_q(path)}"))' for path, ok in folders),
         # reads: no contents (or folder listings) in home, except the workspace and toolchains
         f'(deny file-read-data (subpath "{_q(home)}"))',
         "(allow file-read-data " + " ".join(f'(subpath "{_q(p)}")' for p in readable_in_home) + ")",

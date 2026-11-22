@@ -223,3 +223,77 @@ def test_seatbelt_refuses_where_unavailable(monkeypatch):
     monkeypatch.setattr(sandbox, "available", lambda: False)
     with pytest.raises(RuntimeError, match="needs macOS"):
         Seatbelt()
+
+
+@pytest.fixture
+def symphony_layout(tmp_path):
+    """A stand-in home with a symphony in it: content/ (with static/ inside), sessions/ (with
+    this session's scratch inside), and a secret elsewhere in home."""
+    home = tmp_path.resolve() / "home"
+    symphony = home / ".orchestra" / "chaos" / "symphonies" / "night-1"
+    content = symphony / "content"
+    static = content / "static"
+    sessions = symphony / "sessions"
+    scratch = sessions / "s2" / "workspace"
+    for folder in (static, scratch, sessions / "s1"):
+        folder.mkdir(parents=True)
+    (content / "plan.md").write_text("the plan\n")
+    (static / "rules.md").write_text("the rules\n")
+    (sessions / "s1" / "messages.jsonl").write_text("past\n")
+    (home / "secret.txt").write_text("TOP SECRET\n")
+    return type("SymphonyLayout", (), {"home": home, "content": content, "static": static, "sessions": sessions,
+                                       "scratch": scratch})
+
+
+def run_in(box, command, layout):
+    """Run `command` as a symphony session's bash: in scratch, content/ writable, static/ and sessions/ read-only."""
+    argv, extra_env = box.prepare(command, layout.scratch, writable=(layout.content,), read_only=(layout.static, layout.sessions))
+    result = subprocess.run(argv, cwd=layout.scratch, env={"PATH": "/usr/bin:/bin", **extra_env},
+                            capture_output=True, text=True, timeout=30)
+    return result.returncode, (result.stdout + result.stderr).strip()
+
+
+@macos_only
+class TestNamedFolders:
+    """A symphony session's bash: the most specific folder holding a path decides."""
+
+    def test_writes_content(self, symphony_layout):
+        box = Seatbelt(home=symphony_layout.home)
+        assert run_in(box, f"echo new > {symphony_layout.content / 'tasks.md'}", symphony_layout)[0] == 0
+        assert (symphony_layout.content / "tasks.md").read_text() == "new\n"
+
+    def test_writes_its_own_scratch_inside_read_only_sessions(self, symphony_layout):
+        assert run_in(Seatbelt(home=symphony_layout.home), "echo draft > draft.md", symphony_layout)[0] == 0
+
+    @pytest.mark.parametrize("target", ["static/rules.md", "static/new.md"])
+    def test_never_writes_static_even_through_content(self, symphony_layout, target):
+        code, out = run_in(Seatbelt(home=symphony_layout.home), f"echo changed > {symphony_layout.content / target}", symphony_layout)
+        assert code != 0 and "Operation not permitted" in out
+        assert (symphony_layout.static / "rules.md").read_text() == "the rules\n"
+
+    def test_never_writes_another_sessions_files(self, symphony_layout):
+        code, out = run_in(Seatbelt(home=symphony_layout.home), f"echo forged > {symphony_layout.sessions / 's1' / 'messages.jsonl'}", symphony_layout)
+        assert code != 0 and "Operation not permitted" in out
+
+    def test_reads_every_folder(self, symphony_layout):
+        box = Seatbelt(home=symphony_layout.home)
+        for path, text in ((symphony_layout.content / "plan.md", "the plan"), (symphony_layout.static / "rules.md", "the rules"),
+                           (symphony_layout.sessions / "s1" / "messages.jsonl", "past")):
+            assert run_in(box, f"cat {path}", symphony_layout) == (0, text)
+
+    def test_the_rest_of_home_stays_unreadable(self, symphony_layout):
+        code, out = run_in(Seatbelt(home=symphony_layout.home), f"cat {symphony_layout.home / 'secret.txt'}", symphony_layout)
+        assert code != 0 and "TOP SECRET" not in out
+
+
+class TestFolderProfile:
+    def test_deeper_folders_come_later_so_they_win(self, tmp_path):
+        content, static = tmp_path / "s" / "content", tmp_path / "s" / "content" / "static"
+        sessions, scratch = tmp_path / "s" / "sessions", tmp_path / "s" / "sessions" / "s1" / "workspace"
+        rules = seatbelt_profile(scratch, home=tmp_path, network=False, writable=(content,), read_only=(static, sessions)).splitlines()
+        order = [r for r in rules if "file-write*" in r and "subpath" in r and "/dev" not in r]
+        assert order == [f'(allow file-write* (subpath "{content}"))', f'(deny file-write* (subpath "{sessions}"))',
+                         f'(deny file-write* (subpath "{static}"))', f'(allow file-write* (subpath "{scratch}"))']
+
+    def test_unsandboxed_ignores_folders(self, tmp_path):
+        assert Unsandboxed().prepare("echo hi", tmp_path, writable=(tmp_path,), read_only=(tmp_path,)) == (["/bin/sh", "-c", "echo hi"], {})
