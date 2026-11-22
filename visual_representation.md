@@ -534,8 +534,7 @@ sequenceDiagram
 
 A symphony is general: any app can have them, and orchestra doesn't know what one is for
 (a contact, a project, a night of building). It holds three things: its sessions, its own
-content, and links to things outside orchestra. Step 1 is the folder; the rest is coming
-in small steps (requirements.md, "Symphony build steps").
+content, and links to things outside orchestra (requirements.md, R8 and R18-R28).
 
 ```text
 ~/.orchestra/<app>/symphonies/<name>/
@@ -552,11 +551,11 @@ in small steps (requirements.md, "Symphony build steps").
 - `Symphony.create(name, app=, agents=[...], conductor=)` makes one; `Symphony.open(name, app=)` reopens it;
   `add_agent(name)` lets its sessions run one more. Agents are named, not defined, here: a later
   agent builder (R26) can supply their definitions without symphonies changing.
-- The app reads and writes `content/` directly, like any folder; agents will use tools (step 5).
-- A session in a symphony: `new_conversation("builder", app=..., symphony=night)`. The agent must be
-  one the symphony lists; the session is kept in the symphony's `sessions/`, and every model call
-  and tool run it makes is recorded with `symphony: "night-1"`. Two sessions can run different agents.
-  (For now each session still gets its own empty workspace; content and link tools come in steps 5 and 6.)
+- The app reads and writes `content/` directly, like any folder; agents change it with their file tools.
+- A session in a symphony: `symphony = Symphony.open("project-x", app="myapp")`, then
+  `new_conversation("builder", app="myapp", symphony=symphony)`. The agent must be one the symphony
+  lists; the session is kept in the symphony's `sessions/`, and every model call and tool run it makes
+  is recorded with `symphony: "project-x"`. Two sessions can run different agents.
 - **What a session starts with:** its agent's prompt, then the symphony's overview (`Symphony.overview()`):
   `CONDUCTOR.md` in full, its other files listed (not opened), and its past sessions with each one's
   agent and start time. Fixed when the session starts, like the prompt, so a change reaches the next

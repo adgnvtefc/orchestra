@@ -101,18 +101,20 @@ idea as written) or ask again with a higher `max_tokens`.
 **Sessions in a symphony** (a long-lived folder many sessions share: requirements R8):
 
 ```python
+from orchestra.links import FOLDER
 from orchestra.symphony import Symphony
-night = Symphony.create("night-1", app="chaos", agents=["planner", "builder"], conductor="# Night 1\n...")
-plan = new_conversation("planner", app="chaos", project=Project.at(APP_ROOT), symphony=night).turn(task)
-night.content_dir           # the symphony's own files; CONDUCTOR.md is the guide to it
+symphony = Symphony.create("project-x", app="myapp", agents=["planner", "builder"], conductor="# Project X\n...")
+conv = new_conversation("planner", app="myapp", project=Project.at(APP_ROOT), symphony=symphony)
+answer = conv.turn("Plan the first step.").answer
+symphony.content_dir        # the symphony's own files; CONDUCTOR.md is the guide to it
 ```
 
-Each session runs one of the symphony's agents (`night.add_agent(...)` adds more), is kept in
+Each session runs one of the symphony's agents (`symphony.add_agent(...)` adds more), is kept in
 the symphony's folder, and its records name the symphony. Its tools see the symphony's folders
-by name: `content/` (read and change), `static/` (read only; the app writes `night.static_dir`),
+by name: `content/` (read and change), `static/` (read only; the app writes `symphony.static_dir`),
 `sessions/` (past sessions, read only), and `scratch/` (temporary). Call `conv.end()` when the
 session is done: that deletes its scratch. Links point outside orchestra
-(`night.add_link("code", FOLDER, "~/projects/x", writable=True)`); agents open them with
+(`symphony.add_link("code", FOLDER, "~/projects/x", writable=True)`); agents open them with
 `open_link`, and a folder link is a folder for their file tools too. One session's turn runs at a
 time; another waits. `new_conversation(..., ephemeral=True)` keeps and records nothing, and in a
 symphony can read everything but change nothing; call `conv.end()` to remove it.
