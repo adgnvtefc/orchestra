@@ -11,7 +11,7 @@ from orchestra.config import Project
 from orchestra.policy import deny_all
 from orchestra.tools import Toolset
 from tests.test_records import read_log
-from tests.fakes import FakeClient, always, reply, use_model
+from tests.fakes import FakeClient, always, call, reply, use_model
 
 YES = lambda name, arguments: None  # an approver that approves everything (tests only)
 
@@ -543,3 +543,63 @@ class TestWhereSessionsLive:
         with pytest.raises(ValueError, match="no session 'nope'"):
             orchestrator.resume_conversation("nope")
 
+
+
+class TestSymphonySessions:
+    """new_conversation(symphony=...): a session kept in a symphony, running one of its agents."""
+
+    @pytest.fixture
+    def night(self, agents_dir, monkeypatch):
+        from orchestra.symphony import Symphony
+        write_agent(agents_dir, "planner", prompt="Plan the night.")
+        write_agent(agents_dir, "builder", tools=["read_file"], prompt="Build it.")
+        write_agent(agents_dir, "outsider")
+        use_model(monkeypatch, FakeClient(always(lambda: reply("ok"))))
+        return Symphony.create("night-1", app="chaos", agents=["planner", "builder"], conductor="# Night 1\n")
+
+    def test_sessions_live_in_the_symphony(self, night):
+        conv = orchestrator.new_conversation("planner", app="chaos", symphony=night)
+        assert conv.session.dir == night.sessions_dir / conv.session.id
+        assert conv.session.symphony == "night-1"
+
+    def test_each_session_runs_one_of_its_agents(self, night):
+        planner = orchestrator.new_conversation("planner", app="chaos", symphony=night)
+        builder = orchestrator.new_conversation("builder", app="chaos", symphony=night)
+        assert (planner.session.agent, builder.session.agent) == ("planner", "builder")
+        assert planner.session.messages[0]["content"] == "Plan the night."
+        assert list(builder.toolset.tools) == ["read_file"]
+        assert sorted(p.name for p in night.sessions_dir.iterdir()) == sorted([planner.session.id, builder.session.id])
+
+    def test_an_agent_it_doesnt_list_is_refused_before_anything_is_made(self, night):
+        with pytest.raises(ValueError, match=r"'outsider' isn't one of the agents of symphony 'night-1' \(planner, builder\)"):
+            orchestrator.new_conversation("outsider", app="chaos", symphony=night)
+        assert not night.sessions_dir.exists()
+
+    def test_one_added_later_works(self, night):
+        night.add_agent("outsider")
+        assert orchestrator.new_conversation("outsider", app="chaos", symphony=night).session.agent == "outsider"
+
+    def test_another_apps_symphony_is_refused(self, night):
+        with pytest.raises(ValueError, match="symphony 'night-1' belongs to the app 'chaos', not 'jewels'"):
+            orchestrator.new_conversation("planner", app="jewels", symphony=night)
+
+    def test_its_records_name_the_symphony(self, night, agents_dir, orchestra_dir, fake_tools, monkeypatch):
+        write_agent(agents_dir, "echoer", tools=["echo"])
+        night.add_agent("echoer")
+        use_model(monkeypatch, FakeClient([reply(tool_calls=[call("echo", {"text": "hi"})]), reply("done")]))
+        orchestrator.new_conversation("echoer", app="chaos", symphony=night).turn("say hi")
+        logged = read_log(orchestra_dir, "chaos")
+        assert [r["kind"] for r in logged] == ["chat", "tool", "chat"]
+        assert {r["symphony"] for r in logged} == {"night-1"}
+
+    def test_a_session_outside_any_symphony_names_none(self, night, orchestra_dir):
+        orchestrator.new_conversation("planner", app="chaos").turn("t")
+        assert read_log(orchestra_dir, "chaos")[0]["symphony"] is None
+
+    def test_resumed_by_id_like_any_session(self, night):
+        first = orchestrator.new_conversation("builder", app="chaos", symphony=night)
+        first.turn("one")
+        assert orchestrator.find_session(first.session.id) == night.sessions_dir
+        again = orchestrator.resume_conversation(first.session.id)
+        assert (again.session.dir, again.session.symphony) == (first.session.dir, "night-1")
+        assert again.turn("two").answer == "ok"

@@ -40,7 +40,7 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
         # One model call, made and recorded by chat(): the full request and response go to
         # the session's app's log. The trace only notes which record it was.
         reply = chat(app=session.app, model=config["model"], messages=session.messages,
-                     temperature=config["temperature"], tools=tools, session=session.id)
+                     temperature=config["temperature"], tools=tools, session=session.id, symphony=session.symphony)
         tracer.model_call(step, reply)
 
         # Append the assistant turn, tool_calls and their ids included, so the tool results
@@ -72,7 +72,7 @@ def _run_tool(toolset: Toolset, call: dict, session: Session, parent: str) -> tu
     how long it took. Its name and arguments are in the model call that asked for it
     (`parent`), found by `tool_call_id`, so they aren't copied here.
     """
-    record = records.start("tool", app=session.app, session=session.id, parent=parent)
+    record = records.start("tool", app=session.app, session=session.id, parent=parent, symphony=session.symphony)
     started = time.monotonic()
     # executes the tool; the toolset refuses tools this agent wasn't given (never raises)
     run = toolset.execute(call["function"]["name"], call["function"]["arguments"])

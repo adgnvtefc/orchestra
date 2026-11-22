@@ -98,6 +98,18 @@ thinking as `content` (with no `reasoning`): all 9 cut-off calls recorded by 202
 like that. Don't show or send that content; treat it as a failure (jewels falls back to the
 idea as written) or ask again with a higher `max_tokens`.
 
+**Sessions in a symphony** (a long-lived folder many sessions share: requirements R8):
+
+```python
+from orchestra.symphony import Symphony
+night = Symphony.create("night-1", app="chaos", agents=["planner", "builder"], conductor="# Night 1\n...")
+plan = new_conversation("planner", app="chaos", project=Project.at(APP_ROOT), symphony=night).turn(task)
+night.content_dir           # the symphony's own files; CONDUCTOR.md is the guide to it
+```
+
+Each session runs one of the symphony's agents (`night.add_agent(...)` adds more), is kept in
+the symphony's folder, and its records name the symphony.
+
 ## 4. What `metadata` is for
 
 Anything about the call that only your app knows and you'd want later: the job or

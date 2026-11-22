@@ -6,7 +6,7 @@ compaction (later) will rewrite a session's history, while traces never change.
 
 On disk, one folder per session:
 
-    sessions/<id>/session.json      id, app, agent, agent_version, workspace, config_root, environment, created: written once
+    sessions/<id>/session.json      id, app, symphony, agent, agent_version, workspace, config_root, environment, created: written once
     sessions/<id>/messages.jsonl    the conversation, one message per line, appended as it happens
     sessions/<id>/trace.jsonl       the session's history, in order: each turn's events (tracer.py)
     sessions/<id>/workspace/        where the agent works, unless the session was given another folder
@@ -62,6 +62,11 @@ class Session:
         """Which app this session works for: its model calls are recorded under this name."""
         # Sessions from before apps were recorded were almost all the CLI's.
         return self.meta.get("app", "orchestra-cli")
+
+    @property
+    def symphony(self) -> str | None:
+        """The symphony this session belongs to (its sessions live in the symphony's folder), or None."""
+        return self.meta.get("symphony")
 
     @property
     def agent(self) -> str:
@@ -125,6 +130,7 @@ class Session:
         config_root: Path | None = None,
         *,
         app: str,
+        symphony: str | None = None,
     ) -> "Session":
         """Start a new session. The system prompt becomes message 0 and is fixed from here on:
         editing the agent file later doesn't change sessions that already exist.
@@ -138,6 +144,7 @@ class Session:
         `config_root`: the folder whose agents/ this session's agent came from, so resuming
         finds the same agent file wherever you resume from.
         `app`: who the session works for (records.py); its model calls are recorded under it.
+        `symphony`: the symphony it belongs to, if any; its model calls and tool runs name it.
         """
         session_id = new_session_id(agent)
         directory = root / session_id
@@ -148,6 +155,7 @@ class Session:
         meta = {
             "id": session_id,
             "app": app,
+            "symphony": symphony,
             "agent": agent,
             "agent_version": agent_version,  # what the session started with; each turn's trace has its own provenance
             "workspace": str(workspace.resolve()),

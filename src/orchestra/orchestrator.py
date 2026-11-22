@@ -20,6 +20,7 @@ from orchestra.provenance import agent_version
 from orchestra.sandbox import Seatbelt, Unsandboxed, default_sandbox
 from orchestra.providers import omlx
 from orchestra.session import Session
+from orchestra.symphony import Symphony
 from orchestra.tools import ToolContext, Toolset
 from orchestra.tracer import Tracer
 
@@ -39,7 +40,10 @@ def find_session(session_id: str) -> Path | None:
     """
     if not session_id or "/" in session_id or session_id.startswith("."):  # an id, not a path
         return None
-    for root in [*sorted(records.ORCHESTRA_DIR.glob("*/sessions")), records.ORCHESTRA_DIR / "sessions"]:
+    roots = [*sorted(records.ORCHESTRA_DIR.glob("*/sessions")),
+             *sorted(records.ORCHESTRA_DIR.glob("*/symphonies/*/sessions")),  # sessions inside symphonies
+             records.ORCHESTRA_DIR / "sessions"]
+    for root in roots:
         if (root / session_id / "session.json").is_file():
             return root
     return None
@@ -86,6 +90,7 @@ def new_conversation(
     sandbox: Seatbelt | Unsandboxed | None = None,
     workspace: Path | None = None,
     environment: str | None = None,
+    symphony: Symphony | None = None,
 ) -> Conversation:
     """Start a new session for `agent_name`, set its workspace up, and get it ready for turns.
 
@@ -100,6 +105,8 @@ def new_conversation(
     `workspace` / `environment`: override the agent file's; see config.
     `project`: where agents/ and environments/ are, plus the project's own tools; None means
     Project.find() from the current directory, the way git finds .git.
+    `symphony`: the symphony this session belongs to (symphony.py). It's kept in the symphony's
+    folder, `agent_name` must be one of the symphony's agents, and its records name the symphony.
     """
     # Check everything first: a bad combination or a typo should fail before any folder is created.
     sandbox = sandbox or default_sandbox()
@@ -107,8 +114,10 @@ def new_conversation(
     project = project or Project.find(Path.cwd())
     rc = resolve_run_config(agent_name, project, workspace=workspace, environment=environment)
     records.check_app(app)
+    if symphony is not None:
+        check_symphony(symphony, app, agent_name)
     omlx.client()  # a missing API key fails here, before a session is created (oMLX: the only provider)
-    session = start_session(rc, project, app)
+    session = start_session(rc, project, app, symphony)
     toolset = build_toolset(session, rc.agent.get("tools", []), approver, sandbox, project)
     return Conversation(session, rc.agent, toolset)
 
@@ -155,14 +164,25 @@ def run(task: str, agent_name: str = "base", **options) -> str:
     return new_conversation(agent_name, **options).turn(task).answer
 
 
-def start_session(rc: RunConfig, project: Project, app: str) -> Session:
+def check_symphony(symphony: Symphony, app: str, agent_name: str) -> None:
+    """Raise ValueError unless a session of `app` running `agent_name` can belong to `symphony`."""
+    if symphony.app != app:
+        raise ValueError(f"symphony {symphony.name!r} belongs to the app {symphony.app!r}, not {app!r}")
+    if agent_name not in symphony.agents:
+        raise ValueError(f"{agent_name!r} isn't one of the agents of symphony {symphony.name!r} "
+                         f"({', '.join(symphony.agents) or 'none yet'}): add it with add_agent() first")
+
+
+def start_session(rc: RunConfig, project: Project, app: str, symphony: Symphony | None = None) -> Session:
     """Create a session for `rc` and set its workspace up. The system prompt is pinned here.
+    A symphony's session is kept in the symphony's folder.
 
     If setup fails, the session is removed: one that never got set up has nothing worth keeping.
     """
     session = Session.create(
-        sessions_dir(app), rc.agent["name"], rc.system_prompt, agent_version(rc.agent), rc.workspace, rc.environment,
-        config_root=project.root, app=app,
+        symphony.sessions_dir if symphony else sessions_dir(app), rc.agent["name"], rc.system_prompt,
+        agent_version(rc.agent), rc.workspace, rc.environment,
+        config_root=project.root, app=app, symphony=symphony.name if symphony else None,
     )
     if rc.environment:
         try:

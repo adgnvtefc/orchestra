@@ -9,9 +9,11 @@ On disk:
         content/           the symphony's own files: last as long as it does, deleted with it
             CONDUCTOR.md   the guide to how this symphony works and what it holds; written by
                            the app at creation, kept current by agents, loaded into every session
+        sessions/<id>/     its sessions: the same as any session (session.py), just kept here
 
 This module owns that layout and symphony.json's format. It reads and writes files only:
-sessions, tools, and links come in later steps.
+starting a session in a symphony is the orchestrator's (new_conversation(symphony=...)).
+Tools and links come in later steps.
 """
 
 import json
@@ -24,6 +26,7 @@ from orchestra import records
 SYMPHONY_FILE = "symphony.json"
 CONTENT_DIR = "content"
 CONDUCTOR = "CONDUCTOR.md"
+SESSIONS_DIR = "sessions"
 
 
 def symphonies_dir(app: str) -> Path:
@@ -72,6 +75,11 @@ class Symphony:
         """The symphony's own files. Agents change them with tools; the app can read and
         write them directly, like any folder (R19)."""
         return self.folder / CONTENT_DIR
+
+    @property
+    def sessions_dir(self) -> Path:
+        """Where this symphony's sessions are kept."""
+        return self.folder / SESSIONS_DIR
 
     @property
     def conductor(self) -> str:
