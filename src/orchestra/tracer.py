@@ -2,7 +2,7 @@
 
 This file *is* the trace format. The agent reports what happened (start,
 model_call, tool_run, finish); the methods here decide what gets recorded.
-Anything that reads traces later only needs to look here.
+Anything that reads traces later only needs to look here (read_turns reads one back).
 
 A trace is the ground truth of what happened in a session and in what order. It holds
 only references and facts no record has (why: docs/decisions.md, 2026-10-24):
@@ -51,6 +51,31 @@ def count_turns(path: Path) -> int:
         return older
     with path.open() as file:
         return older + sum(json.loads(line)["event"] == "turn_start" for line in file if line.strip())
+
+
+def read_turns(path: Path) -> list[dict]:
+    """A session's trace at `path`, read back as its turns, in order (none if there's no trace):
+
+        {"turn", "task", "started", "outcome", "error", "steps"}
+
+    `outcome` is turn_end's ("answered", "max_steps", "crashed", ...), or None for a turn with
+    no turn_end (still running, or killed). `steps` are its model calls and tool runs in the
+    order they happened: {"kind": "model_call" or "tool_run", "record": the record's id}.
+    """
+    turns: list[dict] = []
+    if not path.exists():
+        return turns
+    with path.open() as file:
+        for event in (json.loads(line) for line in file if line.strip()):
+            kind = event["event"]
+            if kind == "turn_start":
+                turns.append({"turn": event["turn"], "task": event["task"], "started": event["time"],
+                              "outcome": None, "error": None, "steps": []})
+            elif kind in ("model_call", "tool_run") and turns:
+                turns[-1]["steps"].append({"kind": kind, "record": event["record"]})
+            elif kind == "turn_end" and turns:
+                turns[-1].update(outcome=event["outcome"], error=event.get("error"))
+    return turns
 
 
 class Tracer:

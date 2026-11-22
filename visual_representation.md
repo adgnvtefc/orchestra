@@ -454,6 +454,9 @@ flowchart TD
     climod --> uimod["interfaces/ui.py<br/>the web page: HTTP"]
     uimod --> pagesmod["interfaces/pages.py<br/>the pages' HTML"]
     uimod --> records
+    uimod --> sessionmod
+    uimod --> tracer
+    uimod --> orch
     pagesmod --> wording["interfaces/wording.py<br/>1.2M, 11h 32m"]
     climod --> wording
     gatewaymod --> calls
@@ -624,10 +627,12 @@ sequenceDiagram
 | `/` | every app with its totals (what `orchestra log` prints) |
 | `/<app>` | the app's totals, then its latest 200 calls, newest first (`?all`: every one) |
 | `/<app>/calls/<id>` | one record opened: a model call's request and reply (the system prompt and the thinking folded shut), or a tool run's call and result; then the record as stored |
+| `/<app>/sessions` | the app's sessions, newest first: agent, what was first asked, turns, and a mark if the last turn didn't end with an answer |
+| `/<app>/sessions/<id>` | one session turn by turn, from its trace (`tracer.read_turns`): what was asked, then each model call and tool run in order, read from its record and linked to it |
 | `/health` | `ok` |
 
 - **Who knows what:** `ui.py` speaks HTTP and decides which data a page needs; the data's owner
-  reads it (`records.py`); `pages.py` turns it into HTML and reads nothing.
+  reads it (`records.py`, `session.list_sessions`, `tracer.read_turns`); `pages.py` turns it into HTML and reads nothing.
 - **Nothing in a page can run.** Text from a record goes through `html.escape`; there's no
   JavaScript at all; and the page is sent with a rule that tells the browser to run no script and
   load nothing from elsewhere, in case some text got through anyway.
@@ -642,7 +647,7 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **textbot and chaos through the gateway.** (jewels and better-pixels already use `chat()`.)
 - **The agent builder** (R26): models, skills, tools, and prompts put together into agents, versioned.
 - **Symphony follow-ups:** several sessions at once.
-- **The rest of the UI** (R29): sessions, symphonies.
+- **The rest of the UI** (R29): symphonies.
 - **More ways to read records:** a session as a tree of its records; search.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.

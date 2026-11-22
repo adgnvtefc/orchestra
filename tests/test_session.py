@@ -352,3 +352,17 @@ class TestDiscard:
         session = Session.create(tmp_path, "base", "p", "v", app="orchestra-test")
         del session.meta["ephemeral"]
         assert session.ephemeral is False
+
+
+class TestListing:
+    def test_newest_first_and_only_real_sessions(self, tmp_path):
+        from orchestra.session import list_sessions, trace_path
+        older = Session.create(tmp_path, "a", "p", "v", app="shop")
+        (tmp_path / "stray-folder").mkdir()
+        newer_dir = tmp_path / "9999-01-01T00-00-00_b_ffff"
+        newer_dir.mkdir()
+        (newer_dir / "session.json").write_text('{"id": "9999-01-01T00-00-00_b_ffff", "agent": "b"}')
+        listed = list_sessions(tmp_path)
+        assert [meta["agent"] for meta in listed] == ["b", "a"] and listed[1] == older.meta
+        assert trace_path(tmp_path, older.id) == older.trace_path
+        assert list_sessions(tmp_path / "nowhere") == []

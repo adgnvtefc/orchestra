@@ -4,6 +4,8 @@ nothing here starts a session, calls a model or changes a file.
     GET /                 every app with its totals
     GET /<app>            the app's totals and its latest calls (add ?all for every one)
     GET /<app>/calls/<id> one record opened: what was sent and what came back, or a tool run's result
+    GET /<app>/sessions   the app's sessions, newest first
+    GET /<app>/sessions/<id>   one session, turn by turn: what was asked, each model call and tool run
     GET /health           "ok" (for monitor-hub)
 
 It shows every prompt and answer, so it listens on 127.0.0.1 only (this Mac) and answers only
@@ -11,7 +13,7 @@ requests addressed to it by that name (see Handler._check_host). There's no sign
 who can open a browser on this Mac can read it.
 
 This module speaks HTTP and decides which data a page needs. Reading the data is its owners'
-job (records.py), and the HTML is pages.py's.
+job (records.py, session.py, tracer.py), and the HTML is pages.py's.
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,6 +21,9 @@ from urllib.parse import unquote, urlsplit
 
 from orchestra import records
 from orchestra.interfaces import pages
+from orchestra.orchestrator import sessions_dir
+from orchestra.session import list_sessions, trace_path
+from orchestra.tracer import read_turns
 
 DEFAULT_PORT = 8002  # the gateway's port (8001), plus one
 LATEST = 200  # an app's page shows this many of its latest records, unless asked for all
@@ -61,6 +66,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._calls(app, apps, everything="all" in query.split("&"))
         if len(parts) == 3 and parts[1] == "calls":
             return self._call(app, apps, parts[2])
+        if parts[1:] == ["sessions"]:
+            return self._sessions(app, apps)
+        if len(parts) == 3 and parts[1] == "sessions":
+            return self._session(app, apps, parts[2])
         raise NotFound(f"There's no page at {path}.")
 
     def _call(self, app: str, apps: list[str], record_id: str) -> str:
@@ -68,8 +77,20 @@ class Handler(BaseHTTPRequestHandler):
         if record is None or record["app"] != app:
             raise NotFound(f"{app} has no record {record_id!r}.")
         parent = records.find(record["parent"]) if record["parent"] else None
-        ran = records.tool_call(record, parent) if record["kind"] == "tool" else None
-        return pages.call(app, apps, record, records.outcome(record), parent, ran)
+        return pages.call(app, apps, record, parent)
+
+    def _sessions(self, app: str, apps: list[str]) -> str:
+        root = sessions_dir(app)
+        rows = [{**meta, "turns": read_turns(trace_path(root, meta["id"]))} for meta in list_sessions(root)]
+        return pages.sessions(app, apps, rows)
+
+    def _session(self, app: str, apps: list[str], session_id: str) -> str:
+        root = sessions_dir(app)
+        meta = next((meta for meta in list_sessions(root) if meta["id"] == session_id), None)
+        if meta is None:
+            raise NotFound(f"{app} has no session {session_id!r}.")
+        by_id = {record["id"]: record for record in records.read(app) if record["session"] == session_id}
+        return pages.session(app, apps, meta, read_turns(trace_path(root, session_id)), by_id)
 
     def _calls(self, app: str, apps: list[str], everything: bool) -> str:
         every = list(records.read(app))

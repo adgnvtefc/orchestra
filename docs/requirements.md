@@ -60,7 +60,7 @@ they're kept working, not extended, until an app needs them.
 
 | # | Requirement | Status |
 |---|---|---|
-| R29 | A **UI** shows what orchestra holds, in a browser: every app, its calls, its sessions, its symphonies. **Show-only** for now: it starts nothing and changes nothing. It runs on this Mac only, since it shows every prompt and answer. | 🟡 `orchestra ui` (port 8002): apps, their calls, and one call opened. Still to come: sessions, symphonies (see "UI build steps") |
+| R29 | A **UI** shows what orchestra holds, in a browser: every app, its calls, its sessions, its symphonies. **Show-only** for now: it starts nothing and changes nothing. It runs on this Mac only, since it shows every prompt and answer. | 🟡 `orchestra ui` (port 8002): apps, their calls, one call opened, and sessions. Still to come: symphonies (see "UI build steps") |
 
 ## Workspaces and scratchpads (secondary)
 
@@ -207,7 +207,8 @@ JavaScript and no dependencies: Python's standard library serves pages built as 
 1. ✅ **Apps and calls**: `orchestra ui`; every app with its totals; an app's totals and latest calls.
 2. ✅ **One call opened**: what was sent and what came back (thinking and the system prompt folded shut);
    a tool run's call and result; the whole record as stored.
-3. ⬜ **Sessions**: an app's sessions, and one session's turns (what was asked, tool runs, the answer).
+3. ✅ **Sessions**: an app's sessions, and one session turn by turn, read from its trace: what was asked,
+   each model call (thinking folded shut) and tool run in order, each linked to its record.
 4. ⬜ **Symphonies**: an app's symphonies, and one symphony (CONDUCTOR.md, content, links, sessions).
 
 ## Open questions

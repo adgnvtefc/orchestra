@@ -60,6 +60,21 @@ def describe_id(session_id: str) -> str:
     return f"agent {agent}, started {when:%Y-%m-%d %H:%M}"
 
 
+def list_sessions(root: Path) -> list[dict]:
+    """The sessions kept in `root`, newest first: each one's session.json, as written. A folder
+    without one isn't a session. Only reads: nothing is repaired (Session.load does that, when
+    a session is continued)."""
+    if not root.is_dir():
+        return []
+    folders = sorted((folder for folder in root.iterdir() if (folder / SESSION_FILE).is_file()), reverse=True)
+    return [json.loads((folder / SESSION_FILE).read_text()) for folder in folders]
+
+
+def trace_path(root: Path, session_id: str) -> Path:
+    """Where the session `session_id` kept in `root` has its trace (tracer.py reads it)."""
+    return root / session_id / TRACE_FILE
+
+
 class Session:
     def __init__(self, directory: Path, meta: dict, messages: list[dict]):
         """Use Session.create() or Session.load(), not this directly."""
@@ -143,7 +158,7 @@ class Session:
     @property
     def trace_path(self) -> Path:
         """The session's trace: sessions/<id>/trace.jsonl. Every turn appends to it."""
-        return self.dir / TRACE_FILE
+        return trace_path(self.dir.parent, self.dir.name)
 
     @property
     def next_turn(self) -> int:

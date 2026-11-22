@@ -1,14 +1,17 @@
 """interfaces/ui.py and pages.py: the show-only web page. Each test runs a real UI server on a
 free port over a temp ~/.orchestra, and reads its pages over HTTP."""
 
+import json
 import threading
 import urllib.error
 import urllib.request
 
 import pytest
 
-from orchestra import records
+from orchestra import orchestrator, records
 from orchestra.interfaces import ui
+from tests.fakes import FakeClient, call, reply, use_model
+from tests.test_orchestrator import YES, agents_dir, write_agent  # noqa: F401 (agents_dir is a fixture)
 from tests.test_records import chat_record
 
 
@@ -174,6 +177,108 @@ class TestOneCall:
         assert get(url, "/jewels/calls/not-an-id")[0] == 404
         status, _, page = get(url, f"/jewels/calls/{logged[2]['id']}")  # textbot's record, asked for as jewels'
         assert status == 404 and "TimeoutError" not in page
+
+
+@pytest.fixture
+def worked(agents_dir, monkeypatch, tmp_path):
+    """A real session of the app "shop", made through the orchestrator with a scripted model:
+    turn 1 runs bash then answers; turn 2 answers at once. Returns the conversation."""
+    write_agent(agents_dir, "builder", tools=["bash"])
+    use_model(monkeypatch, FakeClient([
+        reply(tool_calls=[call("bash", {"command": "echo hello"}, id="c1")], reasoning="I should look first."),
+        reply("It printed hello.", reasoning="Now I know."),
+        reply("Yes, twice."),
+    ]))
+    conv = orchestrator.new_conversation("builder", app="shop", approver=YES, workspace=tmp_path)
+    conv.turn("Say hello\nwith bash")
+    conv.turn("Did it work?")
+    return conv
+
+
+class TestSessions:
+    def test_an_apps_sessions(self, url, worked):
+        status, _, page = get(url, "/shop/sessions")
+        assert status == 200 and '<a href="/shop/sessions" class=here>Sessions</a>' in page
+        (row,) = page.split("<tr>")[2:]
+        assert f'<a href="/shop/sessions/{worked.session.id}">Say hello with bash</a>' in row
+        assert "<td class=name>builder</td>" in row and "<td class=num>2</td>" in row and "pill" not in row
+
+    def test_newest_first(self, url, orchestra_dir):
+        for session_id in ("2026-11-20T10-00-00_a_1111", "2026-11-22T10-00-00_a_2222", "2026-11-21T10-00-00_a_3333"):
+            folder = orchestra_dir / "shop" / "sessions" / session_id
+            folder.mkdir(parents=True)
+            (folder / "session.json").write_text('{"id": "%s", "agent": "a", "created": "%s"}' % (session_id, session_id[:19]))
+        (orchestra_dir / "shop" / "sessions" / "not-a-session").mkdir()
+        (orchestra_dir / "shop" / "log").mkdir()  # an app is a folder with a log
+        page = get(url, "/shop/sessions")[2]
+        assert [row.split("/shop/sessions/")[1][:10] for row in page.split("<tr>")[2:]] == ["2026-11-22", "2026-11-21", "2026-11-20"]
+        assert "(no turns)" in page and "not-a-session" not in page
+
+    def test_an_app_with_only_calls(self, url, logged):
+        assert "No sessions. This app has only made single calls so far." in get(url, "/jewels/sessions")[2]
+
+    def test_one_session_turn_by_turn(self, url, worked):
+        status, _, page = get(url, f"/shop/sessions/{worked.session.id}")
+        assert status == 200 and f"<h1>{worked.session.id}</h1>" in page
+        assert "Agent <b>builder</b>" in page and "Turns <b>2</b>" in page
+        one, two = page.split("<h2>Turn ")[1:]
+        assert one.startswith("1 </h2>") and "<span class=label>asked</span><pre class=words>Say hello\nwith bash</pre>" in one
+        assert "<summary>thinking (20 characters)</summary><pre class=words>I should look first.</pre>" in one
+        assert "<span class=label>bash · auto-allow · " in one and "&quot;command&quot;: &quot;echo hello&quot;" in one
+        assert "<span class=label>result</span><pre>hello\n\n(exit code 0)</pre>" in one
+        assert "<pre class=words>It printed hello.</pre>" in one
+        assert one.index("I should look first.") < one.index("echo hello") < one.index("It printed hello.")  # in the order it happened
+        assert "Did it work?" in two and "<pre class=words>Yes, twice.</pre>" in two
+        assert all(f'<a href="/shop/calls/{record["id"]}"><u>open</u></a>' in page for record in records.read("shop"))
+
+    def test_a_long_result_is_folded_shut(self, url, worked, monkeypatch):
+        monkeypatch.setattr(ui.pages, "MAX_RESULT", 5)
+        page = get(url, f"/shop/sessions/{worked.session.id}")[2]
+        assert "<summary>result (20 characters)</summary><pre>hello\n\n(exit code 0)</pre>" in page
+
+    def test_turns_that_went_wrong(self, url, agents_dir, monkeypatch):
+        write_agent(agents_dir, "builder")
+        use_model(monkeypatch, FakeClient([RuntimeError("the server fell over")]))
+        conv = orchestrator.new_conversation("builder", app="shop")
+        with pytest.raises(RuntimeError):
+            conv.turn("Try")
+        with conv.session.trace_path.open("a") as trace:  # a turn that was killed: it started and never ended
+            trace.write('{"event": "turn_start", "time": "2026-11-22T10:00:00.000", "turn": 2, "task": "Again"}\n')
+            trace.write('{"event": "model_call", "time": "2026-11-22T10:00:01.000", "step": 1, "record": "chat_2026-11-22T10-00-00_abcdef"}\n')
+        page = get(url, f"/shop/sessions/{conv.session.id}")[2]
+        assert '<h2>Turn 1 <span class="pill bad">crashed</span></h2>' in page
+        assert "The turn crashed</span><pre>RuntimeError: the server fell over</pre>" in page
+        assert '<h2>Turn 2 <span class="pill warn">no end</span></h2>' in page
+        assert "model_call: its record (chat_2026-11-22T10-00-00_abcdef) isn't in the log." in page
+        assert '<span class="pill warn">no end</span>' in get(url, "/shop/sessions")[2]
+
+    def test_a_session_with_no_turns_yet(self, url, agents_dir, monkeypatch):
+        write_agent(agents_dir, "builder")
+        use_model(monkeypatch, FakeClient([]))
+        conv = orchestrator.new_conversation("builder", app="shop")
+        (records.app_dir("shop") / "log").mkdir()  # an app is a folder with a log
+        assert "No turns yet." in get(url, f"/shop/sessions/{conv.session.id}")[2]
+
+    def test_a_cut_off_step_a_long_task_and_a_symphony(self, url, orchestra_dir):
+        session_id = "2026-11-22T10-00-00_a_1111"
+        cut = chat_record(app="shop", session=session_id, response={"finish_reason": "length", "content": "It beg"})
+        folder = orchestra_dir / "shop" / "sessions" / session_id
+        folder.mkdir(parents=True)
+        (folder / "session.json").write_text(json.dumps(
+            {"id": session_id, "agent": "a", "created": "2026-11-22T10:00:00", "symphony": "project-x"}))
+        (folder / "trace.jsonl").write_text(
+            json.dumps({"event": "turn_start", "time": "t", "turn": 1, "task": "word " * 100}) + "\n"
+            + json.dumps({"event": "model_call", "time": "t", "step": 1, "record": cut["id"]}) + "\n"
+            + json.dumps({"event": "turn_end", "time": "t", "turn": 1, "outcome": "max_steps"}) + "\n")
+        page = get(url, f"/shop/sessions/{session_id}")[2]
+        assert "Symphony <b>project-x</b>" in page and '<h2>Turn 1 <span class="pill warn">max_steps</span></h2>' in page
+        assert '<pre class=words>It beg</pre><span class="pill warn">cut off</span>' in page
+        listed = get(url, "/shop/sessions")[2]
+        assert "word word" in listed and "…</a>" in listed and "word " * 40 not in listed
+
+    def test_a_session_that_isnt_there(self, url, worked):
+        status, _, page = get(url, "/shop/sessions/2026-01-01T00-00-00_builder_0000")
+        assert status == 404 and "shop has no session" in page
 
 
 class TestRefusals:

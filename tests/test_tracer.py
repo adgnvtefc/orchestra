@@ -242,3 +242,33 @@ class TestCountTurns:
         with Tracer(tmp_path / "trace.jsonl", turn=3) as tracer:
             tracer.start("t", CONFIG, "a")
         assert count_turns(tmp_path / "trace.jsonl") == 3
+
+
+class TestReadTurns:
+    def test_turns_with_their_steps_in_order(self, tmp_path):
+        from orchestra.tracer import read_turns
+        path = tmp_path / "trace.jsonl"
+        lines = [
+            {"event": "turn_start", "time": "t1", "turn": 1, "task": "first"},
+            {"event": "model_call", "time": "t2", "step": 1, "record": "chat_1"},
+            {"event": "tool_run", "time": "t3", "step": 1, "record": "tool_1"},
+            {"event": "model_call", "time": "t4", "step": 2, "record": "chat_2"},
+            {"event": "turn_end", "time": "t5", "turn": 1, "outcome": "answered"},
+            {"event": "turn_start", "time": "t6", "turn": 2, "task": "second"},
+            {"event": "turn_end", "time": "t7", "turn": 2, "outcome": "crashed", "error": "RuntimeError: x"},
+            {"event": "turn_start", "time": "t8", "turn": 3, "task": "third"},  # killed: never ended
+        ]
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines) + "\n")
+        one, two, three = read_turns(path)
+        assert one == {"turn": 1, "task": "first", "started": "t1", "outcome": "answered", "error": None,
+                       "steps": [{"kind": "model_call", "record": "chat_1"}, {"kind": "tool_run", "record": "tool_1"},
+                                 {"kind": "model_call", "record": "chat_2"}]}
+        assert (two["outcome"], two["error"], two["steps"]) == ("crashed", "RuntimeError: x", [])
+        assert (three["task"], three["outcome"]) == ("third", None)
+
+    def test_no_trace_and_events_before_any_turn(self, tmp_path):
+        from orchestra.tracer import read_turns
+        assert read_turns(tmp_path / "missing.jsonl") == []
+        path = tmp_path / "trace.jsonl"
+        path.write_text('{"event": "model_call", "time": "t", "step": 1, "record": "chat_1"}\n{"event": "turn_end", "time": "t", "turn": 1, "outcome": "answered"}\n')
+        assert read_turns(path) == []

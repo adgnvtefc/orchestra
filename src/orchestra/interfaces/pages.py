@@ -1,5 +1,7 @@
 """Pages: the HTML the UI shows (ui.py serves it). Each function takes data that's already
 been read and returns one whole page as text. Nothing here reads a file or speaks HTTP.
+What a record's fields mean is records.py's (its docstring is the format; outcome() and
+tool_call() are its readers).
 
 Every piece of text that comes from a record, a file or a URL goes through e() (html.escape)
 before it's put in a page, so a prompt that contains "<script>" is shown, never run. There's
@@ -10,9 +12,11 @@ import json
 from html import escape as e
 from urllib.parse import quote
 
+from orchestra import records
 from orchestra.interfaces.wording import count, duration, tokens
 
 MAX_ASKED = 160  # a call's row shows this much of what was asked; the whole of it is on the call's own page
+MAX_RESULT = 1200  # a tool result longer than this is folded shut in a session's page
 
 STYLE = """
 :root { --bg:#faf9f5; --panel:#fff; --line:#e4e2da; --text:#1f1e1c; --soft:#6b6a65; --tint:#f0eee6;
@@ -110,11 +114,10 @@ def calls(app: str, apps: list[str], totals: dict, rows: list[dict], total: int)
     return page(app, apps, f"<h1>{e(app)}</h1>{_tabs(app, 'calls')}<div class=metrics>{cards}</div>{table}{note}", app)
 
 
-def call(app: str, apps: list[str], record: dict, outcome: str, parent: dict | None, ran: dict | None) -> str:
-    """One record opened: everything it holds, laid out (its fields are records.py's format).
-    A model call: what was sent, then what came back. A tool run: the call it ran (`ran`:
-    records.tool_call, from `parent`, the model call that asked for it) and its result.
-    `outcome`: records.outcome(record)."""
+def call(app: str, apps: list[str], record: dict, parent: dict | None) -> str:
+    """One record opened: everything it holds, laid out. A model call: what was sent, then
+    what came back. A tool run: the call it ran and its result; `parent` is the model call
+    that asked for it (it holds the call), if it was found."""
     facts = [("When", record["time"][:19].replace("T", " ")), ("Took", duration(record["seconds"] or 0))]
     if record["kind"] == "chat":
         usage = record.get("usage") or {}
@@ -124,11 +127,11 @@ def call(app: str, apps: list[str], record: dict, outcome: str, parent: dict | N
         body = _sent(record["request"]) + _came_back(record)
     else:
         facts += [("Approval", record.get("approval") or "not asked")]
-        body = _tool_run(app, record, parent, ran)
+        body = _tool_run(app, record, parent)
     for key, label in (("session", "Session"), ("symphony", "Symphony")):
         if record.get(key):
             facts.append((label, record[key]))
-    head = (f'<p class=crumbs><a href="/{quote(app)}">{e(app)}</a> / calls</p><h1>{e(record["id"])} {_pill(outcome)}</h1>'
+    head = (f'<p class=crumbs><a href="/{quote(app)}">{e(app)}</a> / calls</p><h1>{e(record["id"])} {_pill(records.outcome(record))}</h1>'
             "<div class=facts>" + "".join(f"<span>{label} <b>{e(str(value))}</b></span>" for label, value in facts) + "</div>")
     if record["error"]:
         body = f'<div class="block bad"><span class=label>Error</span><pre>{e(record["error"])}</pre></div>' + body
@@ -175,7 +178,8 @@ def _came_back(record: dict) -> str:
     return f"<h2>What came back{' (finished: ' + e(why) + ')' if why else ''}</h2>" + "".join(blocks)
 
 
-def _tool_run(app: str, record: dict, parent: dict | None, ran: dict | None) -> str:
+def _tool_run(app: str, record: dict, parent: dict | None) -> str:
+    ran = records.tool_call(record, parent)
     asked_by = (f'<p class=note>Asked for by the model call <a href="/{quote(app)}/calls/{quote(parent["id"])}"><u>{e(parent["id"])}</u></a>.</p>'
                 if parent else "")
     what = (f"<div class=block><span class=label>{e(ran['name'])}</span><pre>{e(_arguments(ran['arguments']))}</pre></div>"
@@ -209,6 +213,96 @@ def _pill(outcome: str) -> str:
     return {"error": '<span class="pill bad">error</span>', "cut off": '<span class="pill warn">cut off</span>'}.get(outcome, "")
 
 
+def sessions(app: str, apps: list[str], rows: list[dict]) -> str:
+    """An app's Sessions tab: `rows`, newest first, each {"id", "agent", "created", "turns" (tracer.read_turns)}."""
+    if not rows:
+        body = "<p class=note>No sessions. This app has only made single calls so far.</p>"
+    else:
+        lines = "".join(_session_row(f"/{quote(app)}/sessions", row) for row in rows)
+        body = f"<table><tr><th>Started</th><th>Agent</th><th>First asked</th><th class=num>Turns</th><th></th></tr>{lines}</table>"
+    return page(f"{app} sessions", apps, f"<h1>{e(app)}</h1>{_tabs(app, 'sessions')}{body}", app)
+
+
+def session(app: str, apps: list[str], meta: dict, turns: list[dict], by_id: dict[str, dict]) -> str:
+    """One session, turn by turn. `meta`: its session.json. `turns`: tracer.read_turns. `by_id`:
+    the session's records by id; each step shows what its record holds, and links to it."""
+    facts = [("Agent", meta["agent"]), ("Started", meta["created"][:19].replace("T", " ")), ("Turns", len(turns))]
+    if meta.get("symphony"):
+        facts.append(("Symphony", meta["symphony"]))
+    head = (f'<p class=crumbs><a href="/{quote(app)}">{e(app)}</a> / <a href="/{quote(app)}/sessions">sessions</a></p>'
+            f"<h1>{e(meta['id'])}</h1><div class=facts>"
+            + "".join(f"<span>{label} <b>{e(str(value))}</b></span>" for label, value in facts) + "</div>")
+    body = "".join(_turn(app, turn, by_id) for turn in turns) or "<p class=note>No turns yet.</p>"
+    return page(meta["id"], apps, head + body, app)
+
+
+def _session_row(base: str, row: dict) -> str:
+    turns = row["turns"]
+    asked = " ".join(turns[0]["task"].split()) if turns else ""
+    if len(asked) > MAX_ASKED:
+        asked = asked[:MAX_ASKED] + "…"
+    return (f'<tr><td class=when>{e(row["created"][:19].replace("T", " "))}</td><td class=name>{e(row["agent"])}</td>'
+            f'<td class=asked><a href="{base}/{quote(row["id"])}">{e(asked) or "(no turns)"}</a></td>'
+            f'<td class=num>{len(turns)}</td><td>{_turn_pill(turns[-1]["outcome"]) if turns else ""}</td></tr>')
+
+
+def _turn_pill(outcome: str | None) -> str:
+    """The mark beside a turn that didn't end with an answer. No turn_end at all: it's still
+    running, or was killed."""
+    if outcome == "answered":
+        return ""
+    return f'<span class="pill {"bad" if outcome == "crashed" else "warn"}">{e(outcome or "no end")}</span>'
+
+
+def _turn(app: str, turn: dict, by_id: dict[str, dict]) -> str:
+    blocks = [f'<div class="block quiet"><span class=label>asked</span><pre class=words>{e(turn["task"])}</pre></div>']
+    for step in turn["steps"]:
+        record = by_id.get(step["record"])
+        if record is None:
+            blocks.append(f"<p class=note>{e(step['kind'])}: its record ({e(str(step['record']))}) isn't in the log.</p>")
+            continue
+        link = f'<a href="/{quote(app)}/calls/{quote(record["id"])}"><u>open</u></a>'
+        took = duration(record["seconds"] or 0)
+        if step["kind"] == "model_call":
+            blocks.append(_model_step(record, f"{took} · {link}"))
+        else:
+            blocks.append(_tool_step(record, by_id.get(record["parent"]), f"{took} · {link}"))
+    if turn["error"]:
+        blocks.append(f'<div class="block bad"><span class=label>The turn crashed</span><pre>{e(turn["error"])}</pre></div>')
+    return f"<h2>Turn {turn['turn']} {_turn_pill(turn['outcome'])}</h2>" + "".join(blocks)
+
+
+def _model_step(record: dict, aside: str) -> str:
+    """One model call inside a turn: its thinking folded shut, then what it said. The tool
+    calls it asked for aren't listed here: each one's run is the next step. (A call that failed
+    isn't a step: the trace only lists calls that came back, and the turn shows the crash.)"""
+    response = record.get("response") or {}
+    parts = []
+    if response.get("reasoning"):
+        parts.append(f"<details><summary>thinking ({len(response['reasoning']):,} characters)</summary>"
+                     f"<pre class=words>{e(response['reasoning'])}</pre></details>")
+    if response.get("content"):
+        parts.append(f"<pre class=words>{e(response['content'])}</pre>")
+    if records.outcome(record) == "cut off":
+        parts.append('<span class="pill warn">cut off</span>')
+    return f'<div class=block><span class=label>model · {aside}</span>{"".join(parts)}</div>'
+
+
+def _tool_step(record: dict, parent: dict | None, aside: str) -> str:
+    """One tool run inside a turn: the call (from the model call that asked for it) and its
+    result, folded shut when long."""
+    ran = records.tool_call(record, parent)
+    name = e(ran["name"]) if ran else "tool"
+    arguments = f"<pre>{e(_arguments(ran['arguments']))}</pre>" if ran else ""
+    result = record.get("result") or ""
+    if len(result) > MAX_RESULT:
+        shown = f"<details><summary>result ({len(result):,} characters)</summary><pre>{e(result)}</pre></details>"
+    else:
+        shown = f"<span class=label>result</span><pre>{e(result)}</pre>" if result else ""
+    approval = e(record.get("approval") or "not asked")
+    return f"<div class=block><span class=label>{name} · {approval} · {aside}</span>{arguments}{shown}</div>"
+
+
 def not_found(apps: list[str], what: str) -> str:
     return page("Not found", apps, f"<h1>Not found</h1><p class=note>{e(what)}</p>")
 
@@ -219,8 +313,7 @@ def failed(apps: list[str], what: str) -> str:
 
 
 def _tabs(app: str, here: str) -> str:
-    # one tab so far; Sessions and Symphonies are added as their pages are built
-    tabs = [("calls", "Calls", f"/{quote(app)}")]
+    tabs = [("calls", "Calls", f"/{quote(app)}"), ("sessions", "Sessions", f"/{quote(app)}/sessions")]
     return "<div class=tabs>" + "".join(
         f'<a href="{link}"{" class=here" if key == here else ""}>{label}</a>' for key, label, link in tabs) + "</div>"
 

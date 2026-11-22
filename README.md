@@ -318,6 +318,8 @@ uv run orchestra ui          # then open http://127.0.0.1:8002  (--port N, or $P
 A web page that shows what orchestra holds: every app with its totals, and an app's latest
 calls (what was asked, tokens, time, and whether it failed or was cut off). Click a call to
 open it: everything that was sent, the model's thinking and answer, and the record as stored.
+The Sessions tab lists an app's sessions; a session's page shows it turn by turn: what was
+asked, then each model call and tool run in the order they happened.
 It only shows: it starts nothing and changes nothing. `/health` answers `ok`.
 
 It reads `~/.orchestra/` each time a page is opened, so it's always current. There's no
@@ -377,6 +379,8 @@ always comes from the folder the session was created in).
 - **The UI has no sign-in and is this Mac only** (`127.0.0.1`): it shows every prompt and answer, so
   anyone who can open a browser on this Mac can read them. It refuses requests addressed to any
   other name. Opening it to the tailnet (to read it from a phone) would need a sign-in first.
+- **The UI doesn't show sessions from before apps** (the 38 in `~/.orchestra/sessions/`, from October):
+  they belong to no app and have the old one-file-per-turn traces.
 - **The UI isn't always on or registered with monitor-hub yet:** it's started by hand (`orchestra ui`).
 - **No catseye events:** the gateway and `chat()` aren't used by people directly, and every
   call is already recorded in `~/.orchestra/`, in more detail than an event could hold.
