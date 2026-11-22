@@ -808,6 +808,19 @@ class TestSymphonyLinks:
         assert "No reader for links of kind 'imessage'" in fake.requests[1]["messages"][-1]["content"]
         assert "thread" not in {f.name for f in conv.toolset.context.folders}
 
+    def test_an_apps_own_kind_is_read_by_its_reader(self, night, agents_dir, monkeypatch):
+        from orchestra.links import LinkKind
+        thread = LinkKind("imessage", check=str, read=lambda handle: f"recent messages with {handle}")
+        night.add_link("thread", thread, "contact-a")
+        project = Project.at(agents_dir.parent, extra_link_kinds=[thread])
+        fake = use_model(monkeypatch, FakeClient([reply(tool_calls=[call("open_link", {"name": "thread"})]), reply("ok")]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night, project=project)
+        conv.turn("read the thread")
+        assert fake.requests[1]["messages"][-1]["content"] == "recent messages with contact-a"
+        use_model(monkeypatch, FakeClient([reply(tool_calls=[call("open_link", {"name": "thread"})]), reply("ok")]))
+        again = orchestrator.resume_conversation(conv.session.id, project=project)  # resuming keeps the app's kinds
+        assert again.toolset.context.links[-1].read() == "recent messages with contact-a"
+
     def test_the_overview_says_how_to_open_them(self, night, monkeypatch):
         conv, _ = self.conv(night, monkeypatch, [])
         assert "Open any of them with open_link" in conv.session.messages[0]["content"]

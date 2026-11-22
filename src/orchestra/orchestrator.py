@@ -21,7 +21,6 @@ from orchestra.provenance import agent_version
 from orchestra.sandbox import Seatbelt, Unsandboxed, default_sandbox
 from orchestra.providers import omlx
 from orchestra.session import Session
-from orchestra.links import available_link_kinds
 from orchestra.symphony import FOLDERS, Symphony
 from orchestra.tools import Folder, OpenableLink, ToolContext, Toolset
 from orchestra.tracer import Tracer
@@ -154,7 +153,7 @@ def resume_conversation(
         raise ValueError(f"no session {session_id!r}")
     session = Session.load(root, session_id)  # also repairs an interrupted history
     caller = project or Project.find(session.config_root or Path.cwd())
-    project = Project(session.config_root or caller.root, caller.extra_tools)
+    project = Project(session.config_root or caller.root, caller.extra_tools, caller.extra_link_kinds)
     agent = resolve_agent(session.agent, project)
     agent["environment"] = session.environment  # what the workspace was set up with, not today's file
     omlx.client()  # a missing API key fails here, before any turn runs
@@ -220,7 +219,7 @@ def build_toolset(
         symphony = Symphony.open(session.symphony, app=session.app)
         paths = symphony.folder_paths(scratch=session.workspace)
         folders = tuple(Folder(name, paths[name], writable) for name, writable, _ in FOLDERS)
-        kinds = available_link_kinds()
+        kinds = project.link_kinds()
         for link in symphony.links:
             kind = kinds.get(link["kind"])
             if kind is None:  # an app's own kind it hasn't given us: the link is listed, just unreadable

@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-22, agents open a symphony's links: open_link, and folder links as named folders (section 13)
+**Last updated:** 2026-11-22, apps add their own kinds of link, the way they add tools (section 13)
 
 ---
 
@@ -563,7 +563,9 @@ in small steps (requirements.md, "Symphony build steps").
   (`links.py`) says what a target is and how it's read: `folder` and `file` to start. The overview
   lists them. An agent opens any link with the `open_link` tool (read by its kind), and a folder link is
   also a named folder for the file tools and bash (`jewels/src/app.py`, `$JEWELS`): writable only if
-  the link says so. A coding project is a symphony with a writable folder link.
+  the link says so. A coding project is a symphony with a writable folder link. An app adds its own
+  kinds the way it adds tools: `LINK_KINDS` in its `tools.py` (e.g. a message thread read from the
+  app's own database), so orchestra never needs to know what's behind a link.
 - **What its file tools see:** named folders, and every path starts with one's name
   (`symphony.FOLDERS`, the one definition):
 

@@ -5,7 +5,8 @@ Everything a run is configured by goes through resolve_run_config(), so a typo i
 of it fails before anything is created.
 
 A Project is where config comes from: a folder with agents/ (and optionally
-environments/, and a tools.py defining TOOLS), plus any tools passed in. Project.find()
+environments/, and a tools.py defining TOOLS and LINK_KINDS), plus any tools and link kinds
+passed in. Project.find()
 locates the folder by walking up from where you are, the way git finds .git. So any
 project can have its own.
 """
@@ -18,6 +19,7 @@ from pathlib import Path
 import yaml
 
 from orchestra.environment import Environment, load_environment
+from orchestra.links import LinkKind, available_link_kinds
 from orchestra.tools import Tool, Toolset, available_tools
 
 
@@ -25,7 +27,7 @@ PROJECT_TOOLS_FILE = "tools.py"
 
 
 class ProjectToolsError(ValueError):
-    """A project's tools.py couldn't be loaded, or doesn't define TOOLS properly."""
+    """A project's tools.py couldn't be loaded, or doesn't define TOOLS (or LINK_KINDS) properly."""
 
 
 @dataclass(frozen=True)
@@ -38,24 +40,27 @@ class Project:
 
     root: Path  # has agents/ (and optionally environments/)
     extra_tools: tuple[Tool, ...] = ()  # the project's own tools, alongside the built-ins
+    extra_link_kinds: tuple[LinkKind, ...] = ()  # the project's own kinds of symphony link (links.py)
 
     @classmethod
-    def at(cls, root: Path, extra_tools: Sequence[Tool] = ()) -> "Project":
-        """The project in `root`: its tools.py's TOOLS (if it has one) plus `extra_tools`.
+    def at(cls, root: Path, extra_tools: Sequence[Tool] = (), extra_link_kinds: Sequence[LinkKind] = ()) -> "Project":
+        """The project in `root`: its tools.py's TOOLS and LINK_KINDS (if it has them) plus
+        `extra_tools` and `extra_link_kinds`.
 
         (Project(root) itself loads nothing: it's a plain value. This is the one that reads
         the project's files.)
         """
         root = root.resolve()
-        return cls(root, load_project_tools(root) + tuple(extra_tools))
+        tools, link_kinds = load_project_file(root)
+        return cls(root, tools + tuple(extra_tools), link_kinds + tuple(extra_link_kinds))
 
     @classmethod
-    def find(cls, start: Path, extra_tools: Sequence[Tool] = ()) -> "Project":
+    def find(cls, start: Path, extra_tools: Sequence[Tool] = (), extra_link_kinds: Sequence[LinkKind] = ()) -> "Project":
         """The nearest folder at or above `start` that has an agents/ folder, loaded with Project.at()."""
         start = start.resolve()
         for folder in (start, *start.parents):
             if (folder / "agents").is_dir():
-                return cls.at(folder, extra_tools)
+                return cls.at(folder, extra_tools, extra_link_kinds)
         raise FileNotFoundError(f"no agents/ folder in {start} or any folder above it")
 
     @property
@@ -74,9 +79,14 @@ class Project:
         """The built-in tools plus this project's own, by name (a reused name is an error)."""
         return available_tools(self.extra_tools)
 
+    def link_kinds(self) -> dict:
+        """The built-in link kinds plus this project's own, by name (a reused name is an error)."""
+        return available_link_kinds(self.extra_link_kinds)
 
-def load_project_tools(root: Path) -> tuple[Tool, ...]:
-    """The TOOLS list from <root>/tools.py, or () if there's no such file.
+
+def load_project_file(root: Path) -> tuple[tuple[Tool, ...], tuple[LinkKind, ...]]:
+    """(TOOLS, LINK_KINDS) from <root>/tools.py, each () if missing (or with no file at all).
+    The file is run once for both.
 
     This runs the project's code, the way pytest runs a conftest.py: project tools are as
     trusted as the project's agent files, and run inside the harness process (not in the
@@ -85,7 +95,7 @@ def load_project_tools(root: Path) -> tuple[Tool, ...]:
     """
     path = root / PROJECT_TOOLS_FILE
     if not path.is_file():
-        return ()
+        return (), ()
     spec = importlib.util.spec_from_file_location(f"_orchestra_project_tools_{abs(hash(str(path)))}", path)
     module = importlib.util.module_from_spec(spec)
     try:
@@ -93,9 +103,12 @@ def load_project_tools(root: Path) -> tuple[Tool, ...]:
     except Exception as e:
         raise ProjectToolsError(f"{path}: couldn't be loaded: {type(e).__name__}: {e}") from e
     tools = getattr(module, "TOOLS", None)
+    link_kinds = getattr(module, "LINK_KINDS", [])
     if not isinstance(tools, (list, tuple)) or not all(isinstance(t, Tool) for t in tools):
         raise ProjectToolsError(f"{path}: must define TOOLS, a list of orchestra.tools.Tool")
-    return tuple(tools)
+    if not isinstance(link_kinds, (list, tuple)) or not all(isinstance(k, LinkKind) for k in link_kinds):
+        raise ProjectToolsError(f"{path}: LINK_KINDS must be a list of orchestra.links.LinkKind")
+    return tuple(tools), tuple(link_kinds)
 
 
 @dataclass(frozen=True)

@@ -175,7 +175,8 @@ different environment is refused, never set up again over the top.
 ### Project tools: `tools.py`
 
 A project can add its own tools by putting a `tools.py` next to its `agents/` folder that
-defines `TOOLS`, a list of `orchestra.tools.Tool`. The CLI (and `Project.find` / `Project.at`
+defines `TOOLS`, a list of `orchestra.tools.Tool` (and, for symphonies, `LINK_KINDS`: its own
+kinds of link, a list of `orchestra.links.LinkKind`). The CLI (and `Project.find` / `Project.at`
 from Python) load it automatically, so an agent can list those tools by name like built-ins:
 
 ```python

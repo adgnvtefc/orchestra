@@ -303,3 +303,55 @@ class TestProjectToolsFile:
         root = self.project(tmp_path)
         (root / "agents" / "forecaster.md").write_text("---\nmodel: m\ntools:\n  - weather\n---\nP\n")
         assert resolve_run_config("forecaster", Project.find(root)).agent["tools"] == ["weather"]
+
+
+LINK_KINDS_PY = TOOLS_PY + '''
+from orchestra.links import LinkKind
+
+runs = []  # how many times this file ran: once, though it gives both lists
+runs.append(1)
+THREAD = LinkKind("imessage", check=lambda handle: handle.strip(), read=lambda handle: f"messages of {handle}")
+LINK_KINDS = [THREAD]
+'''
+
+
+class TestProjectLinkKinds:
+    """A project's own kinds of symphony link: LINK_KINDS in tools.py, or passed in."""
+
+    def project(self, tmp_path, tools_py=LINK_KINDS_PY):
+        (tmp_path / "agents").mkdir(exist_ok=True)
+        (tmp_path / "tools.py").write_text(tools_py)
+        return tmp_path
+
+    def test_loaded_from_tools_py_with_its_tools(self, tmp_path):
+        project = Project.find(self.project(tmp_path))
+        assert [k.name for k in project.extra_link_kinds] == ["imessage"]
+        assert [t.name for t in project.extra_tools] == ["weather"]
+        assert list(project.link_kinds()) == ["folder", "file", "imessage"]
+        assert project.link_kinds()["imessage"].read("c1") == "messages of c1"
+
+    def test_tools_py_runs_once_for_both(self, tmp_path):
+        project = Project.at(self.project(tmp_path))
+        module_globals = project.link_kinds()["imessage"].read.__globals__
+        assert module_globals["runs"] == [1]
+
+    def test_none_is_fine(self, tmp_path):
+        assert Project.at(self.project(tmp_path, TOOLS_PY)).extra_link_kinds == ()
+
+    def test_passed_kinds_are_added(self, tmp_path):
+        from orchestra.links import LinkKind
+        extra = LinkKind("calendar", check=str, read=str)
+        project = Project.at(self.project(tmp_path), extra_link_kinds=[extra])
+        assert [k.name for k in project.extra_link_kinds] == ["imessage", "calendar"]
+
+    @pytest.mark.parametrize("bad", ["LINK_KINDS = 'imessage'\n", "LINK_KINDS = ['not a kind']\n"])
+    def test_a_bad_list_names_the_file(self, tmp_path, bad):
+        from orchestra.config import ProjectToolsError
+        with pytest.raises(ProjectToolsError, match="LINK_KINDS must be a list of orchestra.links.LinkKind"):
+            Project.at(self.project(tmp_path, TOOLS_PY + bad))
+
+    def test_a_reused_kind_name_is_an_error(self, tmp_path):
+        from orchestra.links import LinkKind
+        project = Project.at(self.project(tmp_path), extra_link_kinds=[LinkKind("folder", check=str, read=str)])
+        with pytest.raises(ValueError, match="two link kinds are named 'folder'"):
+            project.link_kinds()

@@ -8,9 +8,13 @@ the link's *kind* says what its target is and how an agent reads it:
              ("jewels/src/app.py", $JEWELS); writable only if the link says so
     file     one file, read whole
 
-An app adds kinds the way it adds tools (config.py: LINK_KINDS in its tools.py), e.g. a
-message thread whose reader asks the app's own database. This module knows nothing about
-symphonies; it only says what each kind of target is.
+An app adds kinds the way it adds tools: LINK_KINDS in its project's tools.py, or
+Project.at(root, extra_link_kinds=[...]) (config.py). E.g. a message thread whose reader asks
+the app's own database:
+
+    THREAD = LinkKind("imessage", check=str, read=lambda handle: my_db.recent_messages(handle))
+
+This module knows nothing about symphonies; it only says what each kind of target is.
 """
 
 from collections.abc import Callable, Sequence
