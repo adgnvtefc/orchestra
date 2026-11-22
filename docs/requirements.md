@@ -49,7 +49,7 @@ they're kept working, not extended, until an app needs them.
 | R20 | Every symphony has a **`CONDUCTOR.md`**: the guide to how the symphony works and what it contains. The app writes the first version when the symphony is created; agents keep it current as content changes. It's loaded into every session, so it stays short. | 🟡 written at creation; loading it into sessions not yet |
 | R18 | A symphony is **not self-contained**: **links** point to things that live outside orchestra (a project folder, a file, a message thread) instead of copying them in. Agents open links with tools. Each kind of link has a reader, and new kinds are added the way tools are. (A coding project is a symphony with a link to its folder: R9's workspace is a link.) | ⬜ |
 | R21 | When a session starts, the agent gets `CONDUCTOR.md` in full, plus a list of the symphony's files, links, and past sessions. It opens anything else itself; past conversations can be opened, but aren't loaded automatically. | ⬜ |
-| R22 | A symphony has a **default agent** for its sessions; a session can use a different one. | ⬜ |
+| R22 | A symphony lists **the agents its sessions use: any number**, and can add more later. Each session runs one of them, chosen when it starts (a chaos night: a planner and a builder; a coding project: a builder and a reviewer). Agents are referred to **by name**, so where their definitions come from can change (R26) without changing symphonies. | 🟡 the list (`symphony.json`, `add_agent`); sessions not yet |
 | R23 | **One session at a time** per symphony (for now). | ⬜ |
 | R24 | Every model call and tool run in a symphony's sessions is recorded with the symphony's name. | ⬜ |
 | R25 | An **ephemeral session** in a symphony can read everything and change nothing, and records nothing (R5). | ⬜ |
@@ -64,6 +64,12 @@ Coding features. Kept as agreed, built when an app needs them.
 | R10 | A **scratchpad** is a folder orchestra creates *inside* `~/.orchestra` for work with no real home. Anything inside orchestra's storage where code is written is called a scratchpad. | ⬜ today's default "workspace" inside each session is really a scratchpad |
 | R11 | An agent without tools gets neither a workspace nor a scratchpad. | ⬜ every session gets a folder today |
 | R12 | Coding is **tools bound to a folder** (a workspace or a scratchpad). A conversation only knows it has a list of tools; it never owns or creates a folder. | ⬜ |
+
+## Later: the agent builder
+
+| # | Requirement | Status |
+|---|---|---|
+| R26 | An **agent builder**, its own piece apart from symphonies: a library of models, skills, tools, and prompts that can be put together into agents on demand, versioned, and saved. Symphonies and sessions refer to its agents by name. | ⬜ not designed yet |
 
 ## Apps
 
@@ -122,6 +128,8 @@ Decided 2026-11-22 (workshopped together; replaces Q9):
   can also add and read content.
 - **Q12. `CONDUCTOR.md`** is the one file always loaded (R20, R21).
 - **Q13. One session at a time** per symphony for now (R23); running several at once is later.
+- **Q14. A symphony isn't built around one agent:** it lists any number, and each session runs
+  one (R22). Building agents is its own future piece (R26).
 
 ## Order of work (2026-11-21)
 
@@ -155,16 +163,16 @@ scratchpads (R10–R12), the sandbox holes.
 
 One commit each; each leaves everything working.
 
-1. ✅ **The symphony folder** (R8, R19, R20): create and open a symphony,
+1. ✅ **The symphony folder** (R8, R19, R20), with a list of agents (R22): create and open a symphony,
    `~/.orchestra/<app>/symphonies/<name>/` with `symphony.json`, a `content/` folder, and the
    app's first `CONDUCTOR.md`. No sessions yet.
-2. **Sessions in a symphony** (R22, R24): a conversation stored inside the symphony, using its
-   default agent or another; its records name the symphony.
-3. **What a session starts with** (R21): `CONDUCTOR.md` plus the list of files, links, and past sessions.
-4. **Content tools** (R19): agents read and change the symphony's files.
-5. **Links** (R18): link kinds with readers, added like tools; folder and file first.
-6. **One session at a time** (R23).
-7. **Ephemeral sessions in a symphony** (R25).
+2. **Records name their symphony** (R24).
+3. **Sessions in a symphony** (R22): a conversation stored inside the symphony, running one of its agents.
+4. **What a session starts with** (R21): `CONDUCTOR.md` plus the list of files, links, and past sessions.
+5. **Content tools** (R19): agents read and change the symphony's files.
+6. **Links** (R18): link kinds with readers, added like tools; folder and file first.
+7. **One session at a time** (R23).
+8. **Ephemeral sessions in a symphony** (R25).
 
 ## Open questions
 

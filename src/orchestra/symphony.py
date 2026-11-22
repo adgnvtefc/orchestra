@@ -5,7 +5,7 @@ orchestra doesn't know what one is *for* (a contact, a project, a night of build
 On disk:
 
     ~/.orchestra/<app>/symphonies/<name>/
-        symphony.json      name, app, agent (the default for its sessions), created
+        symphony.json      name, app, agents (the ones its sessions may run, by name), created
         content/           the symphony's own files: last as long as it does, deleted with it
             CONDUCTOR.md   the guide to how this symphony works and what it holds; written by
                            the app at creation, kept current by agents, loaded into every session
@@ -15,6 +15,7 @@ sessions, tools, and links come in later steps.
 """
 
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -53,9 +54,18 @@ class Symphony:
         return self.meta["app"]
 
     @property
-    def agent(self) -> str:
-        """The agent its sessions use unless a session asks for another (R22)."""
-        return self.meta["agent"]
+    def agents(self) -> list[str]:
+        """The agents this symphony's sessions may run, by name; each session runs one (R22).
+        Names, not definitions: where an agent's definition comes from is decided when a
+        session starts, so a future agent builder can supply them without changing this."""
+        return list(self.meta["agents"])
+
+    def add_agent(self, agent: str) -> None:
+        """Let this symphony's sessions run `agent` too. Adding one that's already there does nothing."""
+        records.check_name(agent, "agent", "base")
+        if agent not in self.meta["agents"]:
+            self.meta["agents"].append(agent)
+            self._save_meta()
 
     @property
     def content_dir(self) -> Path:
@@ -69,23 +79,29 @@ class Symphony:
         return (self.content_dir / CONDUCTOR).read_text()
 
     @classmethod
-    def create(cls, name: str, *, app: str, agent: str, conductor: str) -> "Symphony":
-        """A new symphony for `app`. `conductor` is the first CONDUCTOR.md: what this symphony
-        is for and how to work in it. `agent` is the default agent for its sessions.
+    def create(cls, name: str, *, app: str, agents: list[str], conductor: str) -> "Symphony":
+        """A new symphony for `app`. `agents`: the agents its sessions may run, any number
+        (more can be added later). `conductor` is the first CONDUCTOR.md: what this symphony
+        is for and how to work in it.
 
         Names are checked before anything is written; an existing symphony is never
         overwritten (FileExistsError).
         """
         records.check_app(app)
         records.check_name(name, "symphony name", "contact-a")
-        records.check_name(agent, "agent", "base")
+        if isinstance(agents, str):  # agents="base" would otherwise become the agents b, a, s, e
+            raise ValueError("agents must be a list of agent names, e.g. ['planner', 'builder']")
+        for agent in agents:
+            records.check_name(agent, "agent", "base")
         folder = symphonies_dir(app) / name
         folder.mkdir(parents=True)  # no exist_ok: one name, one symphony
-        meta = {"name": name, "app": app, "agent": agent, "created": datetime.now().isoformat(timespec="seconds")}
+        meta = {"name": name, "app": app, "agents": list(dict.fromkeys(agents)),  # in order, without repeats
+                "created": datetime.now().isoformat(timespec="seconds")}
         (folder / CONTENT_DIR).mkdir()
         (folder / CONTENT_DIR / CONDUCTOR).write_text(conductor)
-        (folder / SYMPHONY_FILE).write_text(json.dumps(meta, indent=2, ensure_ascii=False))  # last: it's what makes the folder a symphony
-        return cls(folder, meta)
+        symphony = cls(folder, meta)
+        symphony._save_meta()  # last: symphony.json is what makes the folder a symphony
+        return symphony
 
     @classmethod
     def open(cls, name: str, *, app: str) -> "Symphony":
@@ -96,3 +112,10 @@ class Symphony:
             existing = ", ".join(list_symphonies(app)) or "none"
             raise FileNotFoundError(f"no symphony {name!r} for app {app!r} (its symphonies: {existing})")
         return cls(folder, json.loads((folder / SYMPHONY_FILE).read_text()))
+
+    def _save_meta(self) -> None:
+        # Temp file, then an atomic rename: a crash leaves the old symphony.json or the new one, never half of one.
+        path = self.folder / SYMPHONY_FILE
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(self.meta, indent=2, ensure_ascii=False))
+        os.replace(tmp, path)

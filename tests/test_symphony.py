@@ -9,8 +9,8 @@ from orchestra.symphony import CONDUCTOR, Symphony, list_symphonies, symphonies_
 GUIDE = "# Contact A\nNotes about this person are in notes.md.\n"
 
 
-def make(name="contact-a", app="textbot", agent="texting", conductor=GUIDE):
-    return Symphony.create(name, app=app, agent=agent, conductor=conductor)
+def make(name="contact-a", app="textbot", agents=("texting",), conductor=GUIDE):
+    return Symphony.create(name, app=app, agents=list(agents), conductor=conductor)
 
 
 class TestCreate:
@@ -23,9 +23,9 @@ class TestCreate:
     def test_symphony_json(self):
         symphony = make()
         meta = json.loads((symphony.folder / "symphony.json").read_text())
-        assert {k: meta[k] for k in ("name", "app", "agent")} == {"name": "contact-a", "app": "textbot", "agent": "texting"}
+        assert {k: meta[k] for k in ("name", "app", "agents")} == {"name": "contact-a", "app": "textbot", "agents": ["texting"]}
         assert meta["created"]
-        assert (symphony.name, symphony.app, symphony.agent) == ("contact-a", "textbot", "texting")
+        assert (symphony.name, symphony.app, symphony.agents) == ("contact-a", "textbot", ["texting"])
 
     def test_never_overwrites_one_that_exists(self):
         make()
@@ -43,11 +43,44 @@ class TestCreate:
         with pytest.raises(ValueError, match="app must be"):
             make(app="../x")
         with pytest.raises(ValueError, match="agent must be"):
-            make(agent="a/b")
+            make(agents=["planner", "a/b"])
         assert not orchestra_dir.exists()
 
     def test_the_same_name_in_two_apps_is_two_symphonies(self):
         assert make(app="textbot").folder != make(app="tutor").folder
+
+
+class TestAgents:
+    def test_any_number(self):
+        night = make("night-1", app="chaos", agents=("planner", "builder", "reviewer"))
+        assert night.agents == ["planner", "builder", "reviewer"]
+        assert make("archive", agents=()).agents == []  # content only, for now
+
+    def test_repeats_are_dropped_in_order(self):
+        assert make(agents=("builder", "planner", "builder")).agents == ["builder", "planner"]
+
+    def test_a_bare_string_is_refused(self, orchestra_dir):
+        with pytest.raises(ValueError, match="agents must be a list"):
+            Symphony.create("contact-a", app="textbot", agents="texting", conductor=GUIDE)
+        assert not orchestra_dir.exists()
+
+    def test_more_can_be_added_later_and_are_kept(self):
+        make(agents=("texting",)).add_agent("summarizer")
+        symphony = Symphony.open("contact-a", app="textbot")
+        symphony.add_agent("summarizer")  # already there: nothing changes
+        assert Symphony.open("contact-a", app="textbot").agents == ["texting", "summarizer"]
+        assert not list(symphony.folder.glob("*.tmp"))
+
+    def test_an_added_name_is_checked(self):
+        symphony = make()
+        with pytest.raises(ValueError, match="agent must be"):
+            symphony.add_agent("../x")
+        assert symphony.agents == ["texting"]
+
+    def test_the_list_cant_be_changed_from_outside(self):
+        symphony = make()
+        symphony.agents.append("sneaky")
+        assert symphony.agents == ["texting"]
 
 
 class TestOpen:

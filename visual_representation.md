@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-22, symphonies, step 1: the symphony folder (`symphony.py`, section 13)
+**Last updated:** 2026-11-22, a symphony lists any number of agents (section 13)
 
 ---
 
@@ -538,15 +538,17 @@ in small steps (requirements.md, "Symphony build steps").
 
 ```text
 ~/.orchestra/<app>/symphonies/<name>/
-  symphony.json      name, app, the default agent for its sessions, created
+  symphony.json      name, app, agents (any number; each session runs one), created
   content/           the symphony's own files: deleted with it
     CONDUCTOR.md     the guide to how it works and what it holds: written by the app,
-                     kept current by agents, loaded into every session (step 3)
-  sessions/<id>/     its sessions (step 2)
+                     kept current by agents, loaded into every session (step 4)
+  sessions/<id>/     its sessions (step 3)
 ```
 
-- `Symphony.create(name, app=, agent=, conductor=)` makes one; `Symphony.open(name, app=)` reopens it.
-- The app reads and writes `content/` directly, like any folder; agents will use tools (step 4).
+- `Symphony.create(name, app=, agents=[...], conductor=)` makes one; `Symphony.open(name, app=)` reopens it;
+  `add_agent(name)` lets its sessions run one more. Agents are named, not defined, here: a later
+  agent builder (R26) can supply their definitions without symphonies changing.
+- The app reads and writes `content/` directly, like any folder; agents will use tools (step 5).
 
 ---
 
@@ -556,7 +558,7 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 
 - **textbot and chaos through the gateway.** (jewels and better-pixels already use `chat()`.)
 - **Ephemeral sessions:** a whole agent session that leaves nothing behind (ephemeral calls are done).
-- **Symphonies, steps 2 to 7:** sessions inside a symphony, what a session starts with, content tools,
+- **Symphonies, steps 2 to 8:** sessions inside a symphony, what a session starts with, content tools,
   links, one session at a time, ephemeral sessions (requirements.md, build steps).
 - **More ways to read records:** a session as a tree of its records; search.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
