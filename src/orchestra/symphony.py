@@ -9,6 +9,7 @@ On disk:
         content/           the symphony's own files: last as long as it does, deleted with it
             CONDUCTOR.md   the guide to how this symphony works and what it holds; written by
                            the app at creation, kept current by agents, loaded into every session
+            static/        files agents can read but never change; only the app writes them (R27)
         sessions/<id>/     its sessions: the same as any session (session.py), just kept here
 
 This module owns that layout and symphony.json's format. It reads and writes files only:
@@ -28,6 +29,16 @@ SYMPHONY_FILE = "symphony.json"
 CONTENT_DIR = "content"
 CONDUCTOR = "CONDUCTOR.md"
 SESSIONS_DIR = "sessions"
+STATIC_DIR = "static"  # inside content/
+
+# What a symphony session's file tools see, by name (R19, R21, R27, R28): (name, writable, what it is).
+# The one definition: the orchestrator turns it into the tools' folders, and the overview describes it.
+FOLDERS = (
+    ("content", True, "the symphony's own files: read and change them"),
+    ("static", False, "files you can read but not change (inside content/)"),
+    ("sessions", False, "past sessions: each folder has messages.jsonl, the conversation"),
+    ("scratch", True, "your own temporary space for drafts: not part of the symphony"),
+)
 # The overview every session starts with lists at most this many files and past sessions,
 # so a symphony with a year of daily sessions doesn't fill the model's context with a list.
 MAX_LISTED_FILES = 100
@@ -88,7 +99,11 @@ class Symphony:
             "### CONDUCTOR.md",
             self.conductor.strip(),
             "",
-            "### Its other files (in its content folder)",
+            "### Its folders",
+            "If you have file tools, they see these folders; every path starts with one's name (\"content/plan.md\"):",
+            *(f"- {name}/: {what}" for name, _, what in FOLDERS),
+            "",
+            "### Its other files (in content/)",
             *_listed(files, MAX_LISTED_FILES, "file", newest_last=False),
             "",
             "### Its past sessions (oldest first)",
@@ -107,6 +122,15 @@ class Symphony:
         """The symphony's own files. Agents change them with tools; the app can read and
         write them directly, like any folder (R19)."""
         return self.folder / CONTENT_DIR
+
+    @property
+    def static_dir(self) -> Path:
+        """Content agents can read but not change (R27). The app writes here directly."""
+        return self.content_dir / STATIC_DIR
+
+    def folder_paths(self, scratch: Path) -> dict[str, Path]:
+        """Where each of FOLDERS is, for a session whose scratch folder is `scratch`."""
+        return {"content": self.content_dir, "static": self.static_dir, "sessions": self.sessions_dir, "scratch": scratch}
 
     @property
     def sessions_dir(self) -> Path:
@@ -137,7 +161,7 @@ class Symphony:
         folder.mkdir(parents=True)  # no exist_ok: one name, one symphony
         meta = {"name": name, "app": app, "agents": list(dict.fromkeys(agents)),  # in order, without repeats
                 "created": datetime.now().isoformat(timespec="seconds")}
-        (folder / CONTENT_DIR).mkdir()
+        (folder / CONTENT_DIR / STATIC_DIR).mkdir(parents=True)
         (folder / CONTENT_DIR / CONDUCTOR).write_text(conductor)
         symphony = cls(folder, meta)
         symphony._save_meta()  # last: symphony.json is what makes the folder a symphony

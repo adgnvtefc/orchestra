@@ -622,3 +622,52 @@ class TestSymphonySessions:
         again = orchestrator.resume_conversation(first.session.id)
         assert (again.session.dir, again.session.symphony) == (first.session.dir, "night-1")
         assert again.turn("two").answer == "ok"
+
+
+class TestSymphonyFolders:
+    """A symphony session's file tools see content/, static/, sessions/, scratch/ (step 5b)."""
+
+    @pytest.fixture
+    def night(self, agents_dir):
+        from orchestra.symphony import Symphony
+        write_agent(agents_dir, "builder", tools=["read_file", "write_file"])
+        night = Symphony.create("night-1", app="chaos", agents=["builder"], conductor="# Night 1\n")
+        (night.static_dir / "rules.md").write_text("never use tabs")
+        return night
+
+    def write_call(self, path, text="x"):
+        return reply(tool_calls=[call("write_file", {"path": path, "content": text})])
+
+    def test_the_toolset_sees_the_four_folders(self, night, monkeypatch):
+        use_model(monkeypatch, FakeClient([]))
+        conv = orchestrator.new_conversation("builder", app="chaos", symphony=night)
+        folders = {f.name: (f.path, f.writable) for f in conv.toolset.context.folders}
+        assert folders == {"content": (night.content_dir, True), "static": (night.static_dir, False),
+                           "sessions": (night.sessions_dir, False), "scratch": (conv.session.workspace, True)}
+
+    def test_an_agent_changes_content_and_the_next_session_sees_it(self, night, monkeypatch):
+        use_model(monkeypatch, FakeClient([self.write_call("content/plan.md", "build a sock game"), reply("saved")]))
+        orchestrator.new_conversation("builder", app="chaos", symphony=night).turn("write the plan")
+        assert (night.content_dir / "plan.md").read_text() == "build a sock game"
+        use_model(monkeypatch, FakeClient([]))
+        later = orchestrator.new_conversation("builder", app="chaos", symphony=night)
+        assert "- plan.md" in later.session.messages[0]["content"]
+
+    def test_static_content_is_refused_and_unchanged(self, night, monkeypatch):
+        fake = use_model(monkeypatch, FakeClient([self.write_call("static/rules.md", "tabs are fine"), reply("couldn't")]))
+        orchestrator.new_conversation("builder", app="chaos", symphony=night).turn("change the rules")
+        assert (night.static_dir / "rules.md").read_text() == "never use tabs"
+        tool_result = fake.requests[1]["messages"][-1]
+        assert tool_result["role"] == "tool" and "read-only" in tool_result["content"]
+
+    def test_a_resumed_session_gets_the_folders_too(self, night, monkeypatch):
+        use_model(monkeypatch, FakeClient([reply("one")]))
+        first = orchestrator.new_conversation("builder", app="chaos", symphony=night)
+        first.turn("t")
+        use_model(monkeypatch, FakeClient([]))
+        again = orchestrator.resume_conversation(first.session.id)
+        assert {f.name for f in again.toolset.context.folders} == {"content", "static", "sessions", "scratch"}
+
+    def test_outside_a_symphony_there_are_no_folders(self, night, monkeypatch):
+        use_model(monkeypatch, FakeClient([]))
+        assert orchestrator.new_conversation("builder", app="chaos").toolset.context.folders == ()

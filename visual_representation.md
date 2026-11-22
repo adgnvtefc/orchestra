@@ -3,7 +3,7 @@
 A picture of the agent as it exists today, kept up to date as the code changes.
 Diagrams are [Mermaid](https://mermaid.js.org/), which GitHub renders automatically.
 
-**Last updated:** 2026-11-22, each symphony session starts with the symphony's overview (section 13)
+**Last updated:** 2026-11-22, a symphony session's file tools see its folders by name (section 13)
 
 ---
 
@@ -542,7 +542,8 @@ in small steps (requirements.md, "Symphony build steps").
   symphony.json      name, app, agents (any number; each session runs one), created
   content/           the symphony's own files: deleted with it
     CONDUCTOR.md     the guide to how it works and what it holds: written by the app,
-                     kept current by agents, loaded into every session (step 4)
+                     kept current by agents, loaded into every session
+    static/          files agents can read but never change (only the app writes them)
   sessions/<id>/     its sessions, each running one of its agents; resumed by id like any session
 ```
 
@@ -558,6 +559,17 @@ in small steps (requirements.md, "Symphony build steps").
   `CONDUCTOR.md` in full, its other files listed (not opened), and its past sessions with each one's
   agent and start time. Fixed when the session starts, like the prompt, so a change reaches the next
   session. Long lists are cut to the first 100 files and the latest 20 sessions.
+- **What its file tools see:** named folders, and every path starts with one's name
+  (`symphony.FOLDERS`, the one definition):
+
+  | Folder | Is | Agent can |
+  |---|---|---|
+  | `content/` | the symphony's files | read and change |
+  | `static/` | `content/static/` | read only (a write is refused even as `content/static/...`) |
+  | `sessions/` | past sessions | read only |
+  | `scratch/` | this session's own folder | read and change; not part of the symphony |
+
+  Bash still runs in `scratch/` only, until the sandbox lets it reach the others.
 
 ---
 

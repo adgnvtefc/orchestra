@@ -18,6 +18,7 @@ class TestCreate:
         symphony = make()
         assert symphony.folder == orchestra_dir / "textbot" / "symphonies" / "contact-a"
         assert sorted(p.name for p in symphony.folder.iterdir()) == ["content", "symphony.json"]
+        assert symphony.static_dir == symphony.content_dir / "static" and symphony.static_dir.is_dir()
         assert (symphony.content_dir / CONDUCTOR).read_text() == GUIDE
 
     def test_symphony_json(self):
@@ -134,8 +135,11 @@ class TestOverview:
         text = symphony.overview()
         assert "## The symphony 'contact-a'" in text
         assert "### CONDUCTOR.md\n# Contact A\nNotes about this person are in notes.md.\n\n" in text
-        assert text.endswith("### Its other files (in its content folder)\n(none yet)\n\n"
+        assert text.endswith("### Its other files (in content/)\n(none yet)\n\n"
                              "### Its past sessions (oldest first)\n(none yet)")
+        assert "### Its folders\n" in text
+        for name in ("content/", "static/", "sessions/", "scratch/"):
+            assert f"- {name}: " in text
 
     def test_lists_files_but_doesnt_open_them(self):
         symphony = make()
@@ -181,3 +185,17 @@ class TestOverview:
         symphony.sessions_dir.mkdir()
         (symphony.sessions_dir / "copied-by-hand").mkdir()
         assert "- copied-by-hand\n" in symphony.overview() + "\n"
+
+
+class TestFolders:
+    def test_one_path_for_each_of_the_folders(self, tmp_path):
+        from orchestra.symphony import FOLDERS
+        symphony = make()
+        paths = symphony.folder_paths(scratch=tmp_path)
+        assert list(paths) == [name for name, _, _ in FOLDERS]
+        assert paths == {"content": symphony.content_dir, "static": symphony.static_dir,
+                         "sessions": symphony.sessions_dir, "scratch": tmp_path}
+
+    def test_only_content_and_scratch_are_writable(self):
+        from orchestra.symphony import FOLDERS
+        assert {name for name, writable, _ in FOLDERS if writable} == {"content", "scratch"}

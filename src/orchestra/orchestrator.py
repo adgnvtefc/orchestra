@@ -20,8 +20,8 @@ from orchestra.provenance import agent_version
 from orchestra.sandbox import Seatbelt, Unsandboxed, default_sandbox
 from orchestra.providers import omlx
 from orchestra.session import Session
-from orchestra.symphony import Symphony
-from orchestra.tools import ToolContext, Toolset
+from orchestra.symphony import FOLDERS, Symphony
+from orchestra.tools import Folder, ToolContext, Toolset
 from orchestra.tracer import Tracer
 
 def sessions_dir(app: str) -> Path:
@@ -200,12 +200,19 @@ def build_toolset(
     session: Session, tools: list[str], approver: Approver, sandbox: Seatbelt | Unsandboxed, project: Project
 ) -> Toolset:
     """The tools for a turn of `session`: confined to its workspace, with its environment's variables.
+    A symphony's session also gets the symphony's folders (symphony.FOLDERS): its own workspace
+    is its scratch folder.
 
     Built from the session (not the config) so a resumed session works on the same folder
     with the same variables it started with.
     """
+    folders = ()
+    if session.symphony:
+        paths = Symphony.open(session.symphony, app=session.app).folder_paths(scratch=session.workspace)
+        folders = tuple(Folder(name, paths[name], writable) for name, writable, _ in FOLDERS)
     # the interface chose whether to sandbox; the session's environment says what its commands need
     context = ToolContext(
-        workspace=session.workspace, env=session.environment_variables, sandbox=sandbox.with_rules(session.sandbox_rules)
+        workspace=session.workspace, env=session.environment_variables, sandbox=sandbox.with_rules(session.sandbox_rules),
+        folders=folders,
     )
     return Toolset(tools, Policy(approver), context, project.tools())
