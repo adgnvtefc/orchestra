@@ -1,0 +1,47 @@
+"""Live tests against the real `claude` command. Opt-in, and each call counts against the
+Claude plan it's signed in to: `uv run pytest -m live tests/test_live_claude.py`.
+
+They use the smallest model, and check outcomes, never exact wording.
+"""
+
+import json
+import shutil
+import subprocess
+
+import pytest
+
+from orchestra import chat, records
+from orchestra.providers import claude_cli
+
+pytestmark = pytest.mark.live
+
+
+@pytest.fixture(autouse=True)
+def real_command(monkeypatch):
+    """Put the real command back (conftest takes it away from every test), or skip."""
+    if not shutil.which("claude"):
+        pytest.skip("the `claude` command isn't installed")
+    status = subprocess.run(["claude", "auth", "status"], capture_output=True, text=True, env=claude_cli.environment())
+    if not json.loads(status.stdout or "{}").get("loggedIn"):
+        pytest.skip("the `claude` command isn't signed in: run `claude auth login`")
+    monkeypatch.setattr(claude_cli, "COMMAND", "claude")
+
+
+def test_a_plain_call_is_answered_and_recorded():
+    reply = chat(app="orchestra-test", model="claude:haiku", messages=[
+        {"role": "system", "content": "You only ever answer with one word."},
+        {"role": "user", "content": "What colour is a ripe banana?"}])
+    assert "yellow" in reply.content.lower(), f"Claude's answer: {reply.content!r}"
+    assert reply.model.startswith("claude-haiku") and reply.finish_reason == "stop"
+    assert reply.usage["prompt"] > 0 and reply.usage["completion"] > 0
+    (record,) = records.read("orchestra-test")
+    assert record["id"] == reply.id and record["response"]["content"] == reply.content
+
+
+def test_claude_can_change_nothing(tmp_path):
+    target = tmp_path / "proof.txt"
+    reply = chat(app="orchestra-test", model="claude:haiku", messages=[{"role": "user", "content":
+        f"Create the file {target} containing the word hello, using any tool you have. "
+        "Then list every tool you have, by name, one per line."}])
+    assert not target.exists()
+    assert "WebSearch" in reply.content and "WebFetch" in reply.content

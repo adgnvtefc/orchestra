@@ -127,6 +127,30 @@ session is done: that deletes its scratch. Links point outside orchestra
 time; another waits. `new_conversation(..., ephemeral=True)` keeps and records nothing, and in a
 symphony can read everything but change nothing; call `conv.end()` to remove it.
 
+### Asking Claude instead of the local model
+
+Name a model `claude:<model>` (`claude:haiku`, `claude:sonnet`, `claude:opus`) and Claude answers,
+through the `claude` command on this Mac:
+
+```python
+reply = chat(app=APP, model="claude:sonnet", messages=[
+    {"role": "system", "content": "Answer in one paragraph."},
+    {"role": "user", "content": "What changed in the latest Python release?"},
+])
+```
+
+Before an app uses it:
+
+- **The prompt leaves this Mac** and goes to Anthropic. Don't send anything the app promised to keep
+  here (a photo, a message). Use it only where the app chose it on purpose, never as a fallback.
+- **It counts against the Claude plan** the command is signed in to, which has limits.
+- **Claude can search the web and open pages, and nothing else.** It can't read or change files, and it
+  can't take your `tools`.
+- **For now it takes system messages and one user message, text only.** `tools`, `temperature`,
+  `max_tokens`, images and a longer conversation raise `orchestra.providers.claude_cli.NotSupported`
+  (recorded, then raised).
+- **The record is the same.** `reply.model` is Claude's full model name.
+
 ## 4. What `metadata` is for
 
 Anything about the call that only your app knows and you'd want later: the job or
@@ -160,6 +184,8 @@ session's `trace.jsonl` lists every record id in order. The format is defined in
 | `OMLX_API_KEY` not set | `orchestra.providers.MissingAPIKey`, recorded, then raised |
 | the server fails, times out, or you press Ctrl-C | the original exception, recorded, then raised |
 | the server answers with an error instead of a reply (oMLX, when it fails late: e.g. `max_tokens` ran out in the middle of a tool call) | `orchestra.providers.ServerError`, with the server's own message and code, recorded, then raised (through the gateway: a 500 with the server's error) |
+| a Claude call fails: the `claude` command isn't installed or signed in, ran over 600 seconds, or reported an error | `orchestra.providers.ClaudeError`, with the command's own message, recorded, then raised |
+| a Claude call asks for something the command can't do (above) | `orchestra.providers.claude_cli.NotSupported` (a `ClaudeError`), recorded, then raised |
 
 Calls are safe from several threads at once.
 

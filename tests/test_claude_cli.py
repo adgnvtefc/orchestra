@@ -1,0 +1,301 @@
+"""providers/claude_cli.py: Claude through the `claude` command. No test here runs the real
+command: run() is replaced with a scripted one, or COMMAND points at a small script."""
+
+import json
+import stat
+from pathlib import Path
+
+import pytest
+
+from orchestra import chat, providers, records
+from orchestra.providers import claude_cli
+from orchestra.providers.claude_cli import ClaudeError, NotSupported
+from tests.fakes import FakeClient, reply, use_model
+
+ASK = {"model": "claude:sonnet", "messages": [{"role": "user", "content": "What is 2 + 2?"}]}
+
+
+def started(tools=("WebFetch", "WebSearch"), connectors=()):
+    """The command's first event: what it started with."""
+    return {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5", "tools": list(tools), "mcp_servers": list(connectors)}
+
+
+def result(text="4", **changes):
+    """The command's last event: the answer and what the call used."""
+    return {
+        "type": "result", "subtype": "success", "is_error": False, "result": text, "stop_reason": "end_turn",
+        "uuid": "abc", "num_turns": 1, "duration_ms": 900, "duration_api_ms": 800, "total_cost_usd": 0.01,
+        "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 10, "outputTokens": 5, "cacheReadInputTokens": 100, "cacheCreationInputTokens": 30}},
+        **changes,
+    }
+
+
+def printed(*events) -> str:
+    return "\n".join(json.dumps(event) for event in events) + "\n"
+
+
+@pytest.fixture
+def claude(monkeypatch):
+    """Script the command: claude(events...) sets what the next call prints, and claude.calls
+    lists each (command line, prompt) it was run with."""
+    def script(*events):
+        script.output = printed(*events)
+    script.calls = []
+    script(started(), result())
+
+    def run(command, prompt):
+        script.calls.append((command, prompt))
+        return script.output
+    monkeypatch.setattr(claude_cli, "run", run)
+    return script
+
+
+def option(command: list[str], name: str) -> str:
+    """The value that follows a switch on a command line."""
+    return command[command.index(name) + 1]
+
+
+class TestRouting:
+    def test_a_claude_model_goes_to_the_command(self, claude):
+        assert providers.send(ASK)["content"] == "4"
+        assert len(claude.calls) == 1
+
+    def test_any_other_model_goes_to_omlx(self, claude, monkeypatch):
+        fake = use_model(monkeypatch, FakeClient([reply("local")]))
+        assert providers.send({"model": "Qwen3.8-27B-MLX-8bit", "messages": ASK["messages"]})["content"] == "local"
+        assert claude.calls == [] and len(fake.requests) == 1
+
+    def test_handles_only_the_prefix(self):
+        assert claude_cli.handles("claude:haiku")
+        assert not claude_cli.handles("claude-sonnet-5-5")  # a model name on some other server
+
+
+class TestCommand:
+    def test_the_model_is_what_follows_the_prefix(self, claude):
+        claude_cli.send(ASK)
+        command, prompt = claude.calls[0]
+        assert option(command, "--model") == "sonnet"
+        assert prompt == "What is 2 + 2?"  # on standard input, not on the command line
+        assert "What is 2 + 2?" not in command
+
+    def test_only_the_web_tools_exist_and_nothing_asks(self, claude):
+        claude_cli.send(ASK)
+        command, _ = claude.calls[0]
+        assert option(command, "--tools") == "WebSearch,WebFetch"
+        assert option(command, "--allowedTools") == "WebSearch,WebFetch"
+        assert option(command, "--permission-prompts") == "none"
+
+    def test_none_of_this_macs_claude_setup_is_loaded(self, claude):
+        claude_cli.send(ASK)
+        command, _ = claude.calls[0]
+        for switch in ("--print", "--safe-mode", "--disable-slash-commands", "--strict-mcp-config", "--no-session-persistence"):
+            assert switch in command
+        assert "--mcp-config" not in command  # strict, and none given: no connectors
+        assert "--dangerously-skip-permissions" not in command
+
+    def test_system_messages_become_the_system_prompt(self, claude):
+        claude_cli.send({"model": "claude:sonnet", "messages": [
+            {"role": "system", "content": "Be brief."}, {"role": "system", "content": "Answer in French."},
+            {"role": "user", "content": "Hi"}]})
+        assert option(claude.calls[0][0], "--system-prompt") == "Be brief.\n\nAnswer in French."
+
+    def test_no_system_message_is_an_empty_system_prompt(self, claude):
+        # Still passed: without the switch, Claude Code would use its own prompt about coding.
+        claude_cli.send(ASK)
+        assert option(claude.calls[0][0], "--system-prompt") == ""
+
+    def test_text_parts_are_joined(self, claude):
+        claude_cli.send({"model": "claude:sonnet", "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "one"}, {"type": "text", "text": "two"}]}]})
+        assert claude.calls[0][1] == "one\ntwo"
+
+
+class TestNotSupported:
+    @pytest.mark.parametrize("option_name, value", [("tools", [{"type": "function"}]), ("temperature", 0.2), ("max_tokens", 100)])
+    def test_options_the_command_has_no_setting_for(self, claude, option_name, value):
+        with pytest.raises(NotSupported, match=option_name):
+            claude_cli.send({**ASK, option_name: value})
+        assert claude.calls == []  # refused before anything is run
+
+    @pytest.mark.parametrize("messages", [
+        [],
+        [{"role": "system", "content": "Only a system message."}],
+        [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}, {"role": "user", "content": "Again"}],
+        [{"role": "assistant", "content": "Not from a user"}],
+    ])
+    def test_anything_but_one_user_message(self, claude, messages):
+        with pytest.raises(NotSupported, match="exactly one user message"):
+            claude_cli.send({"model": "claude:sonnet", "messages": messages})
+        assert claude.calls == []
+
+    @pytest.mark.parametrize("content", [
+        [{"type": "text", "text": "Look"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}],
+        None,
+    ])
+    def test_anything_but_text(self, claude, content):
+        with pytest.raises(NotSupported, match="text only"):
+            claude_cli.send({"model": "claude:sonnet", "messages": [{"role": "user", "content": content}]})
+
+    def test_it_is_a_claude_error(self):
+        assert issubclass(NotSupported, ClaudeError)
+
+
+class TestAnswer:
+    def test_the_same_dict_as_omlx(self, claude):
+        answer = claude_cli.send(ASK)
+        assert answer["content"] == "4"
+        assert answer["reasoning"] is None and answer["tool_calls"] == []
+        assert answer["finish_reason"] == "stop"
+        assert answer["model"] == "claude-sonnet-5-5"
+
+    def test_usage_counts_everything_read_and_what_was_cached(self, claude):
+        assert claude_cli.send(ASK)["usage"] == {"prompt": 140, "completion": 5, "cached": 100}
+
+    def test_usage_adds_up_every_model_the_call_used(self, claude):
+        # A search's own model calls show up as usage too, sometimes under another model.
+        claude(started(), result(modelUsage={
+            "claude-sonnet-5-5": {"inputTokens": 10, "outputTokens": 5, "cacheReadInputTokens": 100, "cacheCreationInputTokens": 30},
+            "claude-haiku-5-5": {"inputTokens": 1000, "outputTokens": 50}}))
+        assert claude_cli.send(ASK)["usage"] == {"prompt": 1140, "completion": 55, "cached": 100}
+
+    def test_no_usage_reported_is_zero(self, claude):
+        event = result()
+        del event["modelUsage"]
+        claude(started(), event)
+        assert claude_cli.send(ASK)["usage"] == {"prompt": 0, "completion": 0, "cached": 0}
+
+    def test_claudes_own_account_is_kept(self, claude):
+        server = claude_cli.send(ASK)["server_usage"]
+        assert server["total_cost_usd"] == 0.01 and server["num_turns"] == 1
+        assert "claude-sonnet-5-5" in server["modelUsage"]
+
+    @pytest.mark.parametrize("stop_reason, finish_reason", [("end_turn", "stop"), ("stop_sequence", "stop"), ("max_tokens", "length"), ("refusal", "refusal")])
+    def test_why_it_stopped(self, claude, stop_reason, finish_reason):
+        claude(started(), result(stop_reason=stop_reason))
+        assert claude_cli.send(ASK)["finish_reason"] == finish_reason
+
+    def test_raw_is_shaped_for_an_openai_client(self, claude):
+        raw = claude_cli.send(ASK)["raw"]
+        assert raw["object"] == "chat.completion" and raw["id"] == "chatcmpl-abc"
+        assert raw["choices"] == [{"index": 0, "message": {"role": "assistant", "content": "4"}, "finish_reason": "stop"}]
+        assert raw["usage"] == {"prompt_tokens": 140, "completion_tokens": 5, "total_tokens": 145, "prompt_tokens_details": {"cached_tokens": 100}}
+
+    def test_other_events_are_ignored(self, claude):
+        claude(started(), {"type": "rate_limit_event"}, {"type": "assistant", "message": {"content": []}}, result())
+        assert claude_cli.send(ASK)["content"] == "4"
+
+
+class TestFailures:
+    def test_an_error_the_command_reports(self, claude):
+        claude(started(), result("Failed to authenticate: run `claude auth login`", is_error=True))
+        with pytest.raises(ClaudeError, match="claude auth login"):
+            claude_cli.send(ASK)
+
+    def test_an_error_with_no_text_names_its_kind(self, claude):
+        claude(started(), result(None, is_error=True, subtype="error_during_execution"))
+        with pytest.raises(ClaudeError, match="error_during_execution"):
+            claude_cli.send(ASK)
+
+    @pytest.mark.parametrize("events", [[started()], [result()], []])
+    def test_stopping_without_a_result(self, claude, events):
+        claude(*events)
+        with pytest.raises(ClaudeError, match="without a result"):
+            claude_cli.send(ASK)
+
+    def test_output_that_isnt_json(self, claude):
+        claude.output = "Segmentation fault\n"
+        with pytest.raises(ClaudeError, match="isn't JSON"):
+            claude_cli.send(ASK)
+
+    def test_starting_with_another_tool_throws_the_answer_away(self, claude):
+        claude(started(tools=["WebSearch", "Bash", "Edit"]), result())
+        with pytest.raises(ClaudeError, match=r"\['Bash', 'Edit'\]"):
+            claude_cli.send(ASK)
+
+    def test_starting_with_a_connector_throws_the_answer_away(self, claude):
+        claude(started(connectors=[{"name": "gmail", "status": "connected"}]), result())
+        with pytest.raises(ClaudeError, match="gmail"):
+            claude_cli.send(ASK)
+
+    def test_starting_with_fewer_tools_is_fine(self, claude):
+        claude(started(tools=["WebSearch"]), result())
+        assert claude_cli.send(ASK)["content"] == "4"
+
+
+def script(tmp_path, monkeypatch, body: str):
+    """Put a shell script where the `claude` command is looked for."""
+    path = tmp_path / "fake-claude"
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setattr(claude_cli, "COMMAND", str(path))
+    return path
+
+
+class TestRun:
+    """run() itself, against small shell scripts standing in for the command."""
+
+    def test_the_prompt_arrives_on_standard_input(self, tmp_path, monkeypatch):
+        script(tmp_path, monkeypatch, 'printf "got: "; cat\n')
+        assert claude_cli.run([claude_cli.COMMAND], "hello") == "got: hello"
+
+    def test_it_runs_in_an_empty_folder_that_is_removed(self, tmp_path, monkeypatch):
+        script(tmp_path, monkeypatch, 'pwd; ls -A | wc -l\n')
+        folder, files = claude_cli.run([claude_cli.COMMAND], "").split()
+        assert "orchestra-claude-" in folder and files == "0"
+        assert not Path(folder).exists()
+
+    def test_claude_codes_own_variables_are_not_passed_on(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "from-the-session-this-runs-in")
+        monkeypatch.setenv("CLAUDECODE", "1")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "a-key-that-would-be-billed")
+        monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "the-sign-in-for-always-on-programs")
+        monkeypatch.setenv("SOMETHING_ELSE", "kept")
+        script(tmp_path, monkeypatch, 'env\n')
+        names = {line.split("=")[0] for line in claude_cli.run([claude_cli.COMMAND], "").splitlines()}
+        assert {"CLAUDE_CODE_OAUTH_TOKEN", "SOMETHING_ELSE", "PATH"} <= names
+        assert not {"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "ANTHROPIC_API_KEY"} & names
+
+    def test_not_installed(self, monkeypatch):
+        with pytest.raises(ClaudeError, match="isn't installed"):  # conftest's COMMAND doesn't exist
+            claude_cli.run([claude_cli.COMMAND], "hello")
+
+    def test_too_slow_is_stopped(self, tmp_path, monkeypatch):
+        script(tmp_path, monkeypatch, 'exec sleep 30\n')
+        monkeypatch.setattr(claude_cli, "TIMEOUT", 0.2)
+        with pytest.raises(ClaudeError, match="took longer than 0.2 seconds"):
+            claude_cli.run([claude_cli.COMMAND], "hello")
+
+    def test_printing_nothing_reports_the_exit_code_and_error_output(self, tmp_path, monkeypatch):
+        script(tmp_path, monkeypatch, 'echo "unknown option" >&2; exit 3\n')
+        with pytest.raises(ClaudeError, match=r"exit code 3\): unknown option"):
+            claude_cli.run([claude_cli.COMMAND], "hello")
+
+    def test_a_whole_call_through_a_script(self, tmp_path, monkeypatch):
+        (tmp_path / "out.jsonl").write_text(printed(started(), result("from the script")))
+        script(tmp_path, monkeypatch, f'cat > /dev/null; cat "{tmp_path}/out.jsonl"\n')
+        assert claude_cli.send(ASK)["content"] == "from the script"
+
+
+class TestChat:
+    """chat() with a Claude model: recorded like any other call."""
+
+    def test_the_call_is_recorded(self, claude):
+        answer = chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"], metadata={"why": "test"})
+        assert answer.content == "4" and answer.model == "claude-sonnet-5-5"
+        (record,) = records.read("orchestra-test")
+        assert record["id"] == answer.id
+        assert record["request"] == ASK  # what the app asked for, "claude:sonnet" included
+        assert record["response"]["content"] == "4" and record["response"]["model"] == "claude-sonnet-5-5"
+        assert record["usage"]["prompt"] == 140 and record["usage"]["server"]["total_cost_usd"] == 0.01
+        assert record["metadata"] == {"why": "test"}
+
+    def test_a_refused_request_is_recorded_with_its_error(self, claude):
+        with pytest.raises(NotSupported):
+            chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"], temperature=0.5)
+        (record,) = records.read("orchestra-test")
+        assert record["error"].startswith("NotSupported: a Claude call can't take `temperature`")
+
+    def test_ephemeral_keeps_nothing(self, claude):
+        answer = chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"], ephemeral=True)
+        assert answer.content == "4" and answer.id is None
+        assert list(records.read("orchestra-test")) == []

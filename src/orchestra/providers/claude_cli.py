@@ -1,0 +1,197 @@
+"""Claude, through the `claude` command (Claude Code) installed on this Mac.
+
+A request whose model starts with "claude:" comes here: "claude:sonnet" runs
+`claude --model sonnet` once, as a separate program, and reads what it prints.
+It uses the Claude sign-in the command already has (`claude auth login`), so calls
+count against that plan. Nothing here is local: the prompt goes to Anthropic.
+
+Three ways this differs from oMLX, the local server:
+
+  Claude can't change anything. The command is started with only two tools, web search
+  and opening a web page (TOOLS), in an empty temporary folder, with none of your
+  Claude Code settings, connectors, skills or hooks (see command()). After each call,
+  send() checks the tools the command says it started with, and fails if there were others.
+
+  Claude runs its tools itself. With oMLX the model asks for a tool and orchestra runs it;
+  here a search happens inside the one call, and what comes back is the final answer.
+  So a request can't carry orchestra's tools.
+
+  The command takes one prompt, not a list of messages. For now a request may hold
+  system messages and one user message; a longer conversation is refused.
+
+send() returns the same plain dict as omlx.send(), so calls.chat() records it the same way.
+"""
+
+import json
+import os
+import subprocess
+import tempfile
+import time
+
+PREFIX = "claude:"  # "claude:sonnet": the part after it is the command's --model
+COMMAND = "claude"  # found on PATH. Tests point this at a script
+TOOLS = ("WebSearch", "WebFetch")  # the only tools Claude starts with: both only read the web
+TIMEOUT = 600  # seconds one call may take, the same as oMLX's
+
+# Environment variables that are passed on to the command although they start with CLAUDE
+# (see environment). This one is how an always-on program signs in: `claude setup-token`.
+KEPT_VARIABLES = {"CLAUDE_CODE_OAUTH_TOKEN"}
+
+
+class ClaudeError(Exception):
+    """A call to the `claude` command failed: it isn't installed or signed in, it ran too
+    long, it reported an error, or it started with tools it shouldn't have."""
+
+
+class NotSupported(ClaudeError):
+    """The request asks for something Claude can't do through the command."""
+
+
+def handles(model: str) -> bool:
+    """Whether a request for `model` belongs to this provider."""
+    return model.startswith(PREFIX)
+
+
+def send(request: dict) -> dict:
+    """Send one chat request to Claude; return the answer as the same plain dict as omlx.send().
+
+    `request` is {"model": "claude:<model>", "messages": [...]}. Raises NotSupported if it
+    holds anything else (tools, temperature, max_tokens, images, or more than one turn).
+    """
+    system, prompt = _system_and_prompt(request)
+    events = _events(run(command(request["model"].removeprefix(PREFIX), system), prompt))
+    return _answer(events)
+
+
+def command(model: str, system: str) -> list[str]:
+    """The command line for one call. Every switch after --model is part of the lock-down."""
+    tools = ",".join(TOOLS)
+    return [
+        COMMAND,
+        "--print",  # answer once and exit, instead of opening the interactive program
+        "--output-format", "stream-json", "--verbose",  # one JSON object per line: what it started with, each step, the result
+        "--model", model,
+        "--tools", tools,  # the only tools that exist for this call: no bash, no file tools
+        "--allowedTools", tools,  # those two run without asking...
+        "--permission-prompts", "none",  # ...and anything that would ask is refused
+        "--safe-mode",  # no CLAUDE.md, skills, plugins or hooks from this Mac
+        "--disable-slash-commands",
+        "--strict-mcp-config",  # no connectors (Gmail and the like): none are passed, so none load
+        "--no-session-persistence",  # Claude Code keeps no transcript: orchestra's record is the only copy
+        "--system-prompt", system,  # the request's own, in place of Claude Code's (which is about coding)
+    ]
+
+
+def run(command: list[str], prompt: str) -> str:
+    """Run the command with `prompt` on its standard input; return what it printed.
+
+    It runs in a new empty folder, removed afterwards, so there is no project around it.
+    Tests replace this function with a scripted one.
+    """
+    with tempfile.TemporaryDirectory(prefix="orchestra-claude-") as folder:
+        try:
+            finished = subprocess.run(command, input=prompt, capture_output=True, text=True,
+                                      cwd=folder, env=environment(), timeout=TIMEOUT)
+        except FileNotFoundError:
+            raise ClaudeError(f"the `{command[0]}` command isn't installed, or isn't on PATH") from None
+        except subprocess.TimeoutExpired:
+            raise ClaudeError(f"the `{command[0]}` command took longer than {TIMEOUT} seconds and was stopped") from None
+    if not finished.stdout.strip():  # a failure it reports itself is printed as a result, and read in _answer
+        raise ClaudeError(f"the `{command[0]}` command printed nothing (exit code {finished.returncode}): {finished.stderr.strip()[-500:]}")
+    return finished.stdout
+
+
+def environment() -> dict:
+    """The environment the command runs in: this program's, without the variables that steer
+    Claude Code itself (those starting with CLAUDE or ANTHROPIC).
+
+    Two reasons. A program started from inside Claude Code inherits variables that point at
+    that session's sign-in, which a new command can't use. And an ANTHROPIC_API_KEY would
+    make the command bill that key instead of using the plan's sign-in, without saying so.
+    """
+    return {name: value for name, value in os.environ.items()
+            if name in KEPT_VARIABLES or not name.startswith(("CLAUDE", "ANTHROPIC"))}
+
+
+def _system_and_prompt(request: dict) -> tuple[str, str]:
+    """Split a request into the system prompt and the one prompt the command takes."""
+    for option in ("tools", "temperature", "max_tokens"):
+        if option in request:
+            raise NotSupported(f"a Claude call can't take `{option}`: the `claude` command has no such setting")
+    system = [_text(message) for message in request["messages"] if message.get("role") == "system"]
+    rest = [message for message in request["messages"] if message.get("role") != "system"]
+    if len(rest) != 1 or rest[0].get("role") != "user":
+        raise NotSupported("a Claude call takes system messages and exactly one user message, for now")
+    return "\n\n".join(system), _text(rest[0])
+
+
+def _text(message: dict) -> str:
+    """A message's content as text. Content is a string, or a list of parts ({"type": "text", ...})."""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list) and all(isinstance(part, dict) and part.get("type") == "text" for part in content):
+        return "\n".join(part["text"] for part in content)
+    raise NotSupported("a Claude call takes text only, for now: no images or other parts")
+
+
+def _events(printed: str) -> list[dict]:
+    """What the command printed, as a list of events (one JSON object per line)."""
+    try:
+        return [json.loads(line) for line in printed.splitlines() if line.strip()]
+    except json.JSONDecodeError:
+        raise ClaudeError(f"the `claude` command printed something that isn't JSON: {printed.strip()[:300]}") from None
+
+
+def _answer(events: list[dict]) -> dict:
+    """Turn the command's events into the plain dict send() returns.
+
+    Two of the events matter here:
+      {"type": "system", "subtype": "init", "tools": [...], "mcp_servers": [...], "model": ...}
+          what the command started with: checked against the lock-down
+      {"type": "result", "result": "the answer", "is_error": false, "stop_reason": "end_turn",
+       "modelUsage": {"<model>": {"inputTokens": ..., "outputTokens": ..., ...}}, "total_cost_usd": ...}
+          the final answer, and what the whole call used
+    """
+    started = next((event for event in events if event.get("type") == "system" and event.get("subtype") == "init"), None)
+    result = next((event for event in events if event.get("type") == "result"), None)
+    if started is None or result is None:
+        raise ClaudeError("the `claude` command stopped without a result")
+    extra = sorted(set(started.get("tools", [])) - set(TOOLS))
+    if extra or started.get("mcp_servers"):
+        raise ClaudeError(f"the `claude` command started with more than it should have (tools: {extra}, "
+                          f"connectors: {started.get('mcp_servers')}): its answer is thrown away")
+    if result.get("is_error"):
+        raise ClaudeError(str(result.get("result") or result.get("subtype")))
+
+    # Per model, over the whole call: a search's own model calls are counted here too.
+    used = list(result.get("modelUsage", {}).values())
+    cached = sum(model.get("cacheReadInputTokens", 0) for model in used)
+    usage = {
+        # Everything the models read: new tokens, plus ones written to and read from Anthropic's cache
+        "prompt": sum(model.get("inputTokens", 0) + model.get("cacheCreationInputTokens", 0) for model in used) + cached,
+        "completion": sum(model.get("outputTokens", 0) for model in used),
+        "cached": cached,
+    }
+    finish_reason = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length"}.get(result.get("stop_reason"), result.get("stop_reason"))
+    return {
+        "content": result.get("result"),
+        "reasoning": None,  # Claude's thinking isn't printed by the command
+        "tool_calls": [],  # none for orchestra to run: Claude ran its own
+        "finish_reason": finish_reason,
+        "model": started.get("model"),  # the full name, e.g. "claude-sonnet-5-5"
+        "usage": usage,
+        # Claude Code's own account of the call: per-model usage, what it would cost at list price, timings
+        "server_usage": {key: result[key] for key in ("modelUsage", "total_cost_usd", "num_turns", "duration_ms", "duration_api_ms") if key in result},
+        # The answer in the shape an OpenAI client expects, for the gateway to pass on
+        "raw": {
+            "id": f"chatcmpl-{result.get('uuid')}",
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": started.get("model"),
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": result.get("result")}, "finish_reason": finish_reason}],
+            "usage": {"prompt_tokens": usage["prompt"], "completion_tokens": usage["completion"],
+                      "total_tokens": usage["prompt"] + usage["completion"],
+                      "prompt_tokens_details": {"cached_tokens": cached}},
+        },
+    }

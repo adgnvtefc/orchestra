@@ -1,13 +1,25 @@
-"""Providers: how the harness reaches a model server.
+"""Providers: how the harness reaches a model.
 
-    omlx.py     the local oMLX server (OpenAI-compatible): client(), send(), and for a
-                gateway in front of it: models(), accepts_key(), error_response()
+    omlx.py         the local oMLX server (OpenAI-compatible): client(), send(), and for a
+                    gateway in front of it: models(), accepts_key(), error_response()
+    claude_cli.py   Claude, through the `claude` command on this Mac: send(). Not local, and
+                    limited to chat and web search (the module says how)
 
-To add one (e.g. Anthropic's native API): a module here with the same functions,
-send() returning the same plain dict. (That dict was designed from one example, oMLX;
-expect it to change when a second provider gives a real comparison.)
+send() here picks the provider from the request's model: one starting with "claude:" goes to
+Claude, everything else to oMLX. Both return the same plain dict.
+
+To add one: a module here with send() returning that dict, and a line in send() below.
 """
 
-from orchestra.providers.omlx import MissingAPIKey, ServerError, accepts_key, error_response, models, send
+from orchestra.providers import claude_cli, omlx
+from orchestra.providers.claude_cli import ClaudeError
+from orchestra.providers.omlx import MissingAPIKey, ServerError, accepts_key, error_response, models
 
-__all__ = ["MissingAPIKey", "ServerError", "accepts_key", "error_response", "models", "send"]
+__all__ = ["ClaudeError", "MissingAPIKey", "ServerError", "accepts_key", "error_response", "models", "send"]
+
+
+def send(request: dict) -> dict:
+    """Send one chat request to the provider its model names; return the answer as a plain dict
+    (described in omlx.send)."""
+    provider = claude_cli if claude_cli.handles(request["model"]) else omlx
+    return provider.send(request)

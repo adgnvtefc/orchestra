@@ -3,7 +3,7 @@
 import pytest
 
 from orchestra import records
-from orchestra.providers import omlx
+from orchestra.providers import claude_cli, omlx
 from orchestra.sandbox import Unsandboxed
 from orchestra.tools import REGISTRY, Tool, ToolContext
 
@@ -46,6 +46,14 @@ def no_model_client(monkeypatch):
     monkeypatch.setattr(omlx, "client", real)  # undone after the test, whatever replaced it
     yield
     real.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def no_claude_command(monkeypatch):
+    """Every test (autouse) starts with no `claude` command to run: a test that forgot to script
+    one fails, instead of making a real call on a real Claude plan. A test that needs Claude
+    replaces claude_cli.run, or points COMMAND at a script of its own."""
+    monkeypatch.setattr(claude_cli, "COMMAND", "/nonexistent/claude-is-not-run-in-tests")
 
 
 @pytest.fixture

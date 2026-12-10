@@ -389,7 +389,7 @@ both with the record and never reads them.
 ```mermaid
 flowchart LR
     app(["an app<br/>chat(app=, model=, messages=, metadata=)"]) --> start["records.start<br/>check app + metadata<br/>(fails before any model time)"]
-    start --> send["providers.send()<br/>talks to oMLX, returns plain dicts"]
+    start --> send["providers.send()<br/>picks oMLX or Claude by the model's name,<br/>returns plain dicts"]
     send -->|reply| ok["record: request (images inside it<br/>replaced by a line), response<br/>(reasoning too), usage"]
     send -->|error, Ctrl-C| bad["record: request + error"]
     ok --> save["records.save<br/>&lt;app&gt;/log/&lt;day&gt;.jsonl"]
@@ -423,6 +423,8 @@ flowchart LR
 - **Reading them back:** `orchestra log` (totals per app, an app's latest records, one record
   by id). The reading is in `records.py` too (`apps`, `read`, `find`, `summarize`), so it stays
   the one module that knows a record's fields; the CLI only prints.
+- **Two providers, one record:** a model named `claude:<model>` is answered by Claude instead of the
+  local server (section 15); the record is the same either way.
 - **How other apps use it:** [docs/for-apps.md](docs/for-apps.md).
 
 ---
@@ -440,7 +442,9 @@ src/orchestra/
   agent.py                      the loop
   calls.py                      chat(): one model call for any app, made and recorded
   records.py                    the record format: writes <app>/log/, reads it back (apps, read, find, summarize), app_dir()
-  providers/    omlx.py         the model server: client (cached; 600 s timeout, 2 retries), send (the only code that has a client or knows oMLX's responses)
+  providers/    __init__.py     send(): picks the provider from the request's model
+                omlx.py         the model server: client (cached; 600 s timeout, 2 retries), send (the only code that has a client or knows oMLX's responses)
+                claude_cli.py   Claude through the `claude` command: the locked-down command line, running it, reading what it prints
   tools/        base.py, toolset.py, builtin/{fs,shell}.py
   policy.py  config.py  environment.py  session.py  tracer.py  provenance.py  sandbox.py
 ```
@@ -469,7 +473,7 @@ flowchart TD
     gatewaymod --> records
     orch["orchestrator.py<br/>control plane: Conversation,<br/>no terminal I/O"] --> agent["agent.py<br/>the loop"]
     orch --> loader["config.py<br/>Project (root + its tools); reads + resolves<br/>agents/ and environments/ into a RunConfig"]
-    orch --> providers["providers/omlx.py<br/>client (cached; key check), send,<br/>accepts_key, error_response"]
+    orch --> providers["providers/<br/>send picks one: omlx.py (client, send,<br/>accepts_key, error_response)<br/>or claude_cli.py (the claude command)"]
     base --> sandboxmod["sandbox.py<br/>Seatbelt: confine bash"]
     agent --> calls
     loader --> envmod
@@ -649,6 +653,55 @@ sequenceDiagram
 
 ---
 
+## 15. Claude, through the `claude` command
+
+A call whose model is named `claude:<model>` is answered by Claude instead of the local model.
+Orchestra doesn't talk to Anthropic itself: it runs the `claude` command (Claude Code) that's
+installed and signed in on this Mac, once per call, and reads what it prints.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as an app
+    participant Chat as chat()
+    participant Send as providers.send()
+    participant Cli as claude_cli.py
+    participant Cmd as the claude command<br/>(a separate program)
+    participant Anthropic
+
+    App->>Chat: model="claude:sonnet", messages
+    Chat->>Send: the request
+    Send->>Cli: the model starts with "claude:"
+    Note over Cli: refuse what the command can't take:<br/>tools, temperature, max_tokens,<br/>images, more than one turn
+    Cli->>Cmd: run it in a new empty folder<br/>system messages: --system-prompt<br/>the user message: standard input
+    Note over Cmd: starts with two tools only:<br/>WebSearch, WebFetch.<br/>No bash, no file tools, no connectors,<br/>none of this Mac's Claude Code setup
+    Cmd->>Anthropic: the prompt (this leaves the Mac)
+    Anthropic-->>Cmd: the answer (after any searches, run by Claude Code itself)
+    Cmd-->>Cli: one JSON object per line:<br/>what it started with, each step, the result
+    Note over Cli: check what it started with.<br/>Anything beyond the two tools:<br/>fail, and throw the answer away
+    Cli-->>Chat: the same plain dict as oMLX's
+    Note over Chat: recorded like any call
+    Chat-->>App: Reply
+```
+
+- **Named, never assumed.** Only a model starting with `claude:` goes to Claude; everything else is the
+  local server. Nothing in orchestra picks Claude by itself, because the prompt leaves this Mac and the
+  call counts against the Claude plan.
+- **Claude can change nothing.** The lock-down is the command line built in `claude_cli.command()`: the
+  two web tools are the only tools that exist, anything that would ask for permission is refused, and
+  none of this Mac's Claude Code settings, skills, hooks or connectors are loaded. The check afterwards
+  reads the tools the command reports it started with.
+- **Claude runs its own tools.** With the local model, the model asks for a tool and orchestra runs it
+  (section 2). Here a search happens inside the one call. So a Claude call can't carry orchestra's tools,
+  and agents and symphony sessions still use the local model.
+- **The sign-in is the command's own** (`claude auth login`, done once in a terminal). Orchestra holds no
+  key for Claude. The command is started without the variables Claude Code sets for its own sessions,
+  and without `ANTHROPIC_API_KEY`, so a call is never billed to a key by surprise.
+- **Not built yet** (requirements, "Claude build steps"): what Claude searched for isn't in the record,
+  a request with more than one turn is refused, and the gateway's model list doesn't include Claude.
+
+---
+
 ## Not built yet
 
 What's planned, in rough order. Each becomes a diagram change when it lands.
@@ -661,4 +714,4 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.
 - **Context management:** compaction when the conversation nears the 32k window.
-- **Provider adapters:** oMLX and native Anthropic behind one interface.
+- **Claude, the rest** (section 15): its searches in the record, conversations, the gateway's model list; later, orchestra's own read-only tools for it.
