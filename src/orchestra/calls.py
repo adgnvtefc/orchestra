@@ -18,6 +18,7 @@ This module knows nothing about the model server: talking to it, and what its re
 look like, is the provider's (providers/omlx.py).
 """
 
+import json
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -59,6 +60,22 @@ class Reply:
         if self.tool_calls:  # their ids are what the tool results point back to
             message["tool_calls"] = self.tool_calls
         return message
+
+    @property
+    def messages(self) -> list[dict]:
+        """Everything this reply adds to the conversation, ready to append for the next call.
+
+        For the local model that's `message` alone. For Claude, tools ran during the call (`ran`),
+        so they come first, written the way a local model's would be: one assistant message that
+        asks for them all, a tool message with each result, then the answer. With them in the
+        conversation, the next call shows Claude what it read, not only what it said.
+        """
+        if not self.ran:
+            return [self.message]
+        asked = [{"id": ran["id"], "type": "function", "function": {"name": ran["tool"], "arguments": json.dumps(ran["input"])}}
+                 for ran in self.ran]
+        results = [{"role": "tool", "tool_call_id": ran["id"], "content": ran["result"] or ""} for ran in self.ran]
+        return [{"role": "assistant", "content": None, "tool_calls": asked}, *results, self.message]
 
 
 def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float | None = None,

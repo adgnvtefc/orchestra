@@ -104,4 +104,9 @@ def test_a_symphony_session_on_claude_reads_through_orchestras_tools(agents_dir)
     assert all(tool["parent"] == model["id"] and tool["approval"] == "auto-allow" for tool in by_kind["tool"])
     assert any("PINEAPPLE" in tool["result"] for tool in by_kind["tool"])
     assert {ran["ran_by"] for ran in model["response"]["ran"]} == {"orchestra"}  # no web tools: the agent's file didn't ask
+    # A second turn is shown what the first one read: the plan's text is in the conversation it's sent.
+    again = conversation.turn("Without reading anything again: which step number was that?")
+    assert "1" in again.answer, f"Claude's answer: {again.answer!r}"
+    second = [record for record in records.read("orchestra-test") if record["kind"] == "chat"][-1]
+    assert any(message["role"] == "tool" and "PINEAPPLE" in message["content"] for message in second["request"]["messages"])
     conversation.end()

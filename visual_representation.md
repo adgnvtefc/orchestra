@@ -704,9 +704,10 @@ sequenceDiagram
   and without `ANTHROPIC_API_KEY`, so a call is never billed to a key by surprise.
 - **A conversation is written out.** The command takes one prompt, not a list of messages. One user
   message is passed on as it is. With earlier turns, each is written into the prompt inside a tag saying
-  who spoke (`<turn from="user">`), followed by the newest message. The record keeps the messages as the
-  app sent them. Claude reads its earlier answers as text it's shown, and what it looked up in an
-  earlier turn isn't repeated to it, only what it answered.
+  who spoke (`<turn from="user">`), followed by the newest message. A tool call and its result in the
+  conversation become one `<used_tool>` tag. The record keeps the messages as the app sent them. Claude
+  reads its earlier answers as text it's shown; to show it what it looked up too, append `reply.messages`
+  to the conversation instead of `reply.message` (section 16).
 - **A session can run on it.** An agent file with `model: claude:<model>` and `temperature: null` works,
   and its session is saved and resumable. Starting it checks that the `claude` command is installed
   (`providers.check`), where a local agent's start checks the local server's key. How its tools reach
@@ -781,8 +782,13 @@ sequenceDiagram
   call, which lists them in `ran`.
 - **A symphony can mix agents:** each agent's file names its model, so one can run on Claude and another
   on the local model, reading and changing the same `content/`.
-- **Not built yet:** what Claude read in an earlier turn isn't shown to it again in the next one (only what
-  it answered); writing and `bash` for an agent on Claude haven't been tried for real.
+- **The next turn is shown what this one read.** `reply.messages` is what a reply adds to the conversation:
+  for Claude, an assistant message asking for the tools that ran, a tool message with each result, then
+  the answer, the same shape a local agent's turn leaves. The loop saves those, so a session's saved
+  conversation looks alike whichever model ran it. When the next turn is written into one prompt
+  (section 15), each earlier tool becomes a `<used_tool>` tag holding what it returned.
+- **Not tried for real yet:** writing and `bash` for an agent on Claude. The rules are the same code and the
+  tests cover a write; only reading has been run with the real model.
 
 ---
 
@@ -798,4 +804,4 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.
 - **Context management:** compaction when the conversation nears the 32k window.
-- **Claude in symphonies, the rest** (section 16): memory of what it read across turns; writing and bash, tried for real; images.
+- **Claude in symphonies, the rest** (section 16): writing and bash, tried for real; images.

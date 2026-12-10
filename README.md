@@ -281,7 +281,9 @@ reply = chat(app="jewels", model="claude:sonnet", messages=[
   during the call, and `fn(call, parent)` runs it and returns the result as text (`call` looks like one
   of `reply.tool_calls`; `parent` is this call's record id). Given tools, Claude doesn't get web search
   too unless you say `web=True`. Without `run_tool`, `tools` is refused.
-- **A conversation works:** earlier user and assistant messages are written into the prompt, in order.
+- **A conversation works:** earlier messages are written into the prompt, in order. Append
+  `reply.messages` (not just `reply.message`) to yours, and what Claude looked up or read with your tools
+  is in it too.
 - **An agent can run on it,** in a symphony too: `model: claude:sonnet` and `temperature: null` in its
   file. Claude calls the agent's tools and orchestra runs them, under the same rules as for the local
   model, so the file's `tools:` list is what Claude can do: list only `read_file` and `open_link` and it
@@ -418,8 +420,8 @@ always comes from the folder the session was created in).
 
 - **An agent on Claude isn't stopped by `max_steps`:** its whole turn is one model call, and Claude Code
   decides how many tools to call inside it. The 600-second limit on the call is the only stop.
-- **In its next turn, an agent on Claude doesn't see what it read before,** only what it answered: it reads
-  the file again if it needs it.
+- **An agent on Claude is re-sent everything it read, every turn,** as a local agent is: a long session
+  in a symphony with big files sends them to Anthropic again each turn. Nothing trims a long conversation yet.
 - **Writing and `bash` for an agent on Claude are untested with the real model.** The rules are the same
   code as for a local agent, and the tests cover a write, but so far only reading has been run for real.
   A tool that waits for a person's approval holds Claude's call open while it waits.

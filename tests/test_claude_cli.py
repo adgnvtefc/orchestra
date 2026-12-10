@@ -147,6 +147,39 @@ class TestConversation:
             'What is the number plus one?')
         assert option(command, "--system-prompt") == "Be brief."  # system messages stay out of the prompt
 
+    def test_tools_used_in_earlier_turns_are_written_out_with_what_they_returned(self, claude):
+        claude_cli.send({"model": "claude:sonnet", "messages": [
+            {"role": "user", "content": "What does the plan say?"},
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "t1", "type": "function", "function": {"name": "read_file", "arguments": '{"path": "content/plan.md"}'}},
+                {"id": "t2", "type": "function", "function": {"name": "open_link", "arguments": '{"name": "bug"}'}}]},
+            {"role": "tool", "tool_call_id": "t1", "content": "Step 1: paint it blue."},
+            {"role": "tool", "tool_call_id": "t2", "content": "add() subtracts."},
+            {"role": "assistant", "content": "Paint it blue."},
+            {"role": "tool", "tool_call_id": "t9", "content": "A result whose call isn't in the conversation."},
+            {"role": "user", "content": "And then?"}]})
+        assert claude.calls[0][1] == (
+            'Below is our conversation so far, oldest first. Each turn is inside a <turn> tag that says who spoke: '
+            '"user" is me, "assistant" is you. A <used_tool> tag is a tool you used then, with what it returned: '
+            'a record, not a way to call one now.\n\n'
+            '<turn from="user">\nWhat does the plan say?\n</turn>\n\n'
+            '<used_tool name="read_file" input=\'{"path": "content/plan.md"}\'>\nStep 1: paint it blue.\n</used_tool>\n\n'
+            '<used_tool name="open_link" input=\'{"name": "bug"}\'>\nadd() subtracts.\n</used_tool>\n\n'
+            '<turn from="assistant">\nPaint it blue.\n</turn>\n\n'
+            '<used_tool name="unknown" input=\'\'>\nA result whose call isn\'t in the conversation.\n</used_tool>\n\n'
+            'That was the conversation so far. Now reply to my newest message:\n\n'
+            'And then?')
+
+    def test_an_assistant_message_that_says_something_and_asks_for_a_tool_keeps_both(self, claude):
+        # How a local model's turn can look: a conversation begun there can go on with Claude.
+        claude_cli.send({"model": "claude:sonnet", "messages": [
+            {"role": "user", "content": "List the files"},
+            {"role": "assistant", "content": "Let me look.", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "bash", "arguments": '{"command": "ls"}'}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "a.txt"},
+            {"role": "user", "content": "Which one is newest?"}]})
+        prompt = claude.calls[0][1]
+        assert '<turn from="assistant">\nLet me look.\n</turn>\n\n<used_tool name="bash" input=\'{"command": "ls"}\'>\na.txt\n</used_tool>' in prompt
+
     def test_one_user_message_is_passed_on_as_it_is(self, claude):
         claude_cli.send(ASK)
         assert claude.calls[0][1] == "What is 2 + 2?"
@@ -175,15 +208,10 @@ class TestNotSupported:
             claude_cli.send({"model": "claude:sonnet", "messages": messages})
         assert claude.calls == []
 
-    @pytest.mark.parametrize("earlier", [
-        {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
-        {"role": "tool", "tool_call_id": "c1", "content": "a.txt"},
-        {"role": "developer", "content": "Some other role"},
-    ])
-    def test_a_conversation_with_tool_calls_or_results_in_it(self, claude, earlier):
-        # An agent's conversation with the local model, say: Claude can't be given orchestra's tools.
-        with pytest.raises(NotSupported, match="user and assistant messages only"):
-            claude_cli.send({"model": "claude:sonnet", "messages": [{"role": "user", "content": "Hi"}, earlier, {"role": "user", "content": "Again"}]})
+    def test_a_conversation_with_some_other_role_in_it(self, claude):
+        with pytest.raises(NotSupported, match="user, assistant and tool messages only, not 'developer'"):
+            claude_cli.send({"model": "claude:sonnet", "messages": [
+                {"role": "user", "content": "Hi"}, {"role": "developer", "content": "Some other role"}, {"role": "user", "content": "Again"}]})
         assert claude.calls == []
 
     @pytest.mark.parametrize("content", [
@@ -515,6 +543,22 @@ class TestChat:
         assert record["response"]["ran"] == ran
         assert [r["kind"] for r in records.read("orchestra-test")] == ["chat"]  # orchestra ran nothing, so no "tool" records
 
+    def test_reply_messages_put_what_ran_before_the_answer(self, claude):
+        claude(started(), asks("t1", "WebSearch", query="newest python"), gets("t1", "Links: python.org"),
+               asks("t2", "WebFetch", url="https://python.org"), result("3.15"))  # the second never got its result
+        answer = chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"])
+        assert answer.messages == [
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "t1", "type": "function", "function": {"name": "WebSearch", "arguments": '{"query": "newest python"}'}},
+                {"id": "t2", "type": "function", "function": {"name": "WebFetch", "arguments": '{"url": "https://python.org"}'}}]},
+            {"role": "tool", "tool_call_id": "t1", "content": "Links: python.org"},
+            {"role": "tool", "tool_call_id": "t2", "content": ""},
+            {"role": "assistant", "content": "3.15"}]
+
+    def test_reply_messages_is_the_one_message_when_nothing_ran(self, claude):
+        answer = chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"])
+        assert answer.messages == [answer.message] == [{"role": "assistant", "content": "4"}]
+
     def test_a_call_that_ran_nothing_has_no_such_key(self, claude):
         chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"])
         (record,) = records.read("orchestra-test")
@@ -648,7 +692,7 @@ class TestSymphonySession:
         assert (turn.summary["steps"], turn.summary["tool_calls"], turn.summary["outcome"]) == (1, 2, "answered")
         (traced,) = read_turns(conversation.session.trace_path)
         assert [step["kind"] for step in traced["steps"]] == ["tool_run", "tool_run", "model_call"]
-        assert [message["role"] for message in conversation.session.messages] == ["system", "user", "assistant"]
+        assert [message["role"] for message in conversation.session.messages] == ["system", "user", "assistant", "tool", "tool", "assistant"]
 
     def test_a_tool_the_agent_wasnt_given_doesnt_run(self, project, monkeypatch):
         # Claude is only offered the agent's tools; even a call that got through for another would hit the same wall.
@@ -682,10 +726,18 @@ class TestSymphonySession:
         (model,) = records.read("orchestra-test")
         assert model["request"]["web"] is True
 
-    def test_a_second_turn_is_sent_the_first(self, project, monkeypatch):
+    def test_a_second_turn_is_shown_what_the_first_read_and_said(self, project, monkeypatch):
         conversation, _, run = self.turn(project, monkeypatch, ("t1", "read_file", {"path": "content/plan.md"}), answer="Paint it blue.")
+        assert list(conversation.session.messages[1:]) == [
+            {"role": "user", "content": "What does the plan say?"},
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "t1", "type": "function", "function": {"name": "read_file", "arguments": '{"path": "content/plan.md"}'}}]},
+            {"role": "tool", "tool_call_id": "t1", "content": "Step 1: paint it blue.\n"},
+            {"role": "assistant", "content": "Paint it blue."}]  # saved in the shape a local agent's turn has
         conversation.turn("And then?")
-        assert '<turn from="assistant">\nPaint it blue.\n</turn>' in run.prompts[1] and run.prompts[1].endswith("And then?")
+        assert ('<used_tool name="read_file" input=\'{"path": "content/plan.md"}\'>\nStep 1: paint it blue.\n\n</used_tool>\n\n'
+                '<turn from="assistant">\nPaint it blue.\n</turn>') in run.prompts[1]
+        assert run.prompts[1].endswith("And then?")
 
 
 class TestCheck:

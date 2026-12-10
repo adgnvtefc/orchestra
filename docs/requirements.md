@@ -22,7 +22,7 @@ they're kept working, not extended, until an app needs them.
 | R15 | The **chat** layer is reachable with almost no work from the app: a **gateway** (an OpenAI-compatible HTTP endpoint that records each call and forwards it to the model server), usable from any app in any language by changing its base URL, and the `chat()` function for Python apps. Both write the same records. | 🟡 `chat()` and the gateway (`orchestra gateway`, port 8001) work; always-on is ready (`launchd/install.sh`) but not installed |
 | R16 | The **agent** and **symphony** layers are used as a Python library. | ✅ agent |
 | R31 | An app can ask **Claude** in place of the local model, by naming it: `model="claude:sonnet"`. Orchestra runs the `claude` command (Claude Code) on this Mac, signed in to my Claude plan, and records the call like any other. Claude is limited to **chat and reading the web** (search, opening a page): it can change nothing. It's never a default, since the prompt leaves this Mac. | ✅ `chat()` and the gateway, conversations included; what Claude looked up is kept in the record and shown in the UI; an agent with no tools of its own can run a session on it. ([build steps](#claude-build-steps-2026-12-10)). Agents with tools and symphony sessions: R32 |
-| R32 | **Claude can use orchestra's tools**, so an agent with tools, and a symphony session, can run on it. Claude calls them during its call; orchestra runs each one, under the same rules as for the local model (the agent's tool list, the symphony's folders, approval, the sandbox), and records it. The agent's file decides what Claude can do: list only reading tools and it can change nothing. Web search is off for such an agent unless its file turns it on. | 🟡 steps 1 and 2 of 3, on the unmerged branch `claude-symphony`: agents with tools and symphony sessions run on Claude; what it read in an earlier turn isn't shown to it again yet ([build steps](#claude-with-orchestras-tools-build-steps-2026-12-10)) |
+| R32 | **Claude can use orchestra's tools**, so an agent with tools, and a symphony session, can run on it. Claude calls them during its call; orchestra runs each one, under the same rules as for the local model (the agent's tool list, the symphony's folders, approval, the sandbox), and records it. The agent's file decides what Claude can do: list only reading tools and it can change nothing. Web search is off for such an agent unless its file turns it on. | ✅ reading, on the unmerged branch `claude-symphony`: agents with tools and symphony sessions run on Claude, and a later turn is shown what earlier ones read. Writing and `bash` on Claude follow the same rules but haven't been run with the real model ([build steps](#claude-with-orchestras-tools-build-steps-2026-12-10)) |
 | R17 | **Coverage:** every model call my apps make goes through orchestra (jewels, textbot, chaos). | 🟡 jewels and better-pixels (`chat()`). textbot's and chaos's own code ran through the gateway unchanged (2026-11-21); switching each is one setting (`OMLX_BASE_URL`), not done yet |
 
 ## Entry points: three layers, each usable on its own
@@ -255,7 +255,10 @@ model record per turn (Claude Code runs the whole turn as one call), with a `too
    the turn's one model call) and traced as it happens, so in the trace and on the session's page the
    tool runs come before the model call. `web: true` in the agent's file adds Claude's web tools.
    A symphony can mix agents: some on the local model, some on Claude.
-3. ⬜ **Memory across turns**: what Claude read in an earlier turn is in the conversation it's shown.
+3. ✅ **Memory across turns**: `reply.messages` is everything a reply adds to the conversation: for Claude,
+   the tools that ran and their results, in the shape a local model's have, then the answer. The agent
+   loop saves those, and the next turn's prompt writes each earlier tool out with what it returned. A
+   conversation begun with the local model can go on with Claude.
 
 Not planned yet, each its own decision: an agent on Claude that writes (`write_file`), and one that runs `bash`.
 

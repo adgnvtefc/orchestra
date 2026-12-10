@@ -26,8 +26,9 @@ Three ways this differs from oMLX, the local server:
 
   The command takes one prompt, not a list of messages. A request with one user message
   is passed on as it is. A longer conversation is written out into the prompt, each earlier
-  turn marked with who said it, followed by the newest message (_folded). So Claude reads
-  its own earlier answers as text it is shown, not as turns it remembers.
+  turn marked with who said it, and each tool used earlier with what it returned, followed
+  by the newest message (_folded). So Claude reads its own earlier answers, and what it
+  read then, as text it is shown, not as turns it remembers.
 
 send() returns the same plain dict as omlx.send(), so calls.chat() records it the same way.
 """
@@ -82,7 +83,8 @@ def send(request: dict, run_tool: Callable[[dict], str] | None = None) -> dict:
     """Send one chat request to Claude; return the answer as the same plain dict as omlx.send().
 
     `request` is {"model": "claude:<model>", "messages": [...]}: system messages, then user
-    and assistant messages in turn, ending with a user message. It may also hold:
+    and assistant messages in turn (tool calls and their results among them, from earlier
+    turns), ending with a user message. It may also hold:
 
         "tools"   function schemas, as for a local model. Only with `run_tool`, which runs one
                   call ({"id", "type", "function": {"name", "arguments"}}) and returns its
@@ -90,8 +92,8 @@ def send(request: dict, run_tool: Callable[[dict], str] | None = None) -> dict:
         "web"     whether Claude may also search the web and open pages by itself. Left out,
                   it may when it has no other tools, and may not when it was given some
 
-    Raises NotSupported for anything else (temperature, max_tokens, images, tool calls or
-    their results in the messages), and for tools without run_tool.
+    Raises NotSupported for anything else (temperature, max_tokens, images), and for tools
+    without run_tool.
     """
     system, prompt = _system_and_prompt(request)
     if not isinstance(request.get("web", True), bool):
@@ -184,33 +186,49 @@ def _system_and_prompt(request: dict) -> tuple[str, str]:
     if not rest or rest[-1].get("role") != "user":
         raise NotSupported("a Claude call's last message must be from the user")
     for message in rest:
-        if message.get("role") not in ("user", "assistant") or message.get("tool_calls"):
-            raise NotSupported("a Claude call's conversation holds user and assistant messages only: no tool calls or tool results")
+        if message.get("role") not in ("user", "assistant", "tool"):
+            raise NotSupported(f"a Claude call's conversation holds user, assistant and tool messages only, not {message.get('role')!r}")
     earlier, newest = rest[:-1], _text(rest[-1])
     return "\n\n".join(system), _folded(earlier, newest) if earlier else newest
 
 
 def _folded(earlier: list[dict], newest: str) -> str:
     """A conversation as one prompt: every earlier turn written out in order, each inside a
-    tag saying who spoke, then the newest message.
+    tag saying who spoke, then the newest message. A tool used in an earlier turn is written
+    as one tag holding what it returned.
 
         Below is our conversation so far, oldest first. ...
 
         <turn from="user">
-        My favourite number is 41.
+        What does the plan say?
         </turn>
 
+        <used_tool name="read_file" input='{"path": "content/plan.md"}'>
+        Step 1: paint it blue.
+        </used_tool>
+
         <turn from="assistant">
-        Noted.
+        Paint it blue.
         </turn>
 
         That was the conversation so far. Now reply to my newest message:
 
-        What is it plus one?
+        And then?
     """
-    turns = "\n\n".join(f'<turn from="{message["role"]}">\n{_text(message)}\n</turn>' for message in earlier)
+    asked = {}  # each tool call an assistant message made, by id: its result comes in a later tool message
+    blocks = []
+    for message in earlier:
+        for call in message.get("tool_calls") or []:
+            asked[call.get("id")] = call["function"]
+        if message.get("role") == "tool":
+            call = asked.get(message.get("tool_call_id"), {})
+            blocks.append(f"<used_tool name=\"{call.get('name', 'unknown')}\" input='{call.get('arguments', '')}'>\n{_text(message)}\n</used_tool>")
+        elif message.get("content") is not None or not message.get("tool_calls"):  # an assistant message that only asks for tools says nothing
+            blocks.append(f'<turn from="{message["role"]}">\n{_text(message)}\n</turn>')
+    tools = ' A <used_tool> tag is a tool you used then, with what it returned: a record, not a way to call one now.' if asked else ""
+    turns = "\n\n".join(blocks)
     return ("Below is our conversation so far, oldest first. Each turn is inside a <turn> tag that says who spoke: "
-            '"user" is me, "assistant" is you.\n\n'
+            f'"user" is me, "assistant" is you.{tools}\n\n'
             f"{turns}\n\n"
             "That was the conversation so far. Now reply to my newest message:\n\n"
             f"{newest}")

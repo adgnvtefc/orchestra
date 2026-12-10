@@ -56,7 +56,10 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
 
         # Append the assistant turn, tool_calls and their ids included, so the tool results
         # we add next have something to point back to. (Reply.message leaves reasoning out.)
-        session.append(reply.message)
+        # With Claude, the tools already ran: reply.messages holds those calls and results too,
+        # and then the answer, so the next turn shows it what it read.
+        for message in reply.messages:
+            session.append(message)
 
         # the model needs to make tool calls for there to be indicated a final response
         if not reply.tool_calls:

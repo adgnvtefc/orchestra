@@ -166,6 +166,8 @@ Before an app uses it:
   `run_tool`, and through the gateway, `tools` is refused.
 - **A conversation works:** send system messages, then user and assistant messages in turn, ending with
   a user message, as with the local model. Orchestra writes the earlier turns into one prompt for Claude.
+  To keep what Claude looked up (or read with your tools) in the conversation, append `reply.messages`,
+  a list, instead of `reply.message`: it holds those tool calls and results, then the answer.
 - **Sessions and symphonies:** an agent whose file says `model: claude:sonnet` and `temperature: null`
   runs on Claude, with its tools: Claude calls them, orchestra runs and records them, and the same rules
   apply (the file's `tools:` list, the symphony's folders, approval). Add `web: true` to the file for web
