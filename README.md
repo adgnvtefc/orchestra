@@ -275,8 +275,12 @@ reply = chat(app="jewels", model="claude:sonnet", messages=[
   command is signed in to. It's never a default: only a model starting with `claude:` goes there.
 - **Claude can only chat and read the web** (search, and opening a page). It has no other tools and
   none of this Mac's Claude Code setup, so it can change nothing. This is checked after every call.
-- **Text only, and none of orchestra's tools.** `tools`, `temperature`, `max_tokens`, images, and a
-  conversation with tool calls in it are refused with `orchestra.providers.claude_cli.NotSupported`.
+- **Text only.** `temperature`, `max_tokens`, images, and a conversation with tool calls in it are
+  refused with `orchestra.providers.claude_cli.NotSupported`.
+- **It can use your tools, if you run them:** `chat(..., tools=[...], run_tool=fn)`. Claude calls a tool
+  during the call, and `fn(call, parent)` runs it and returns the result as text (`call` looks like one
+  of `reply.tool_calls`; `parent` is this call's record id). Given tools, Claude doesn't get web search
+  too unless you say `web=True`. Without `run_tool`, `tools` is refused.
 - **A conversation works:** earlier user and assistant messages are written into the prompt, in order.
 - **An agent with no tools can run on it** (`model: claude:sonnet`, `temperature: null`, `tools: []` in
   its file). Agents with tools, and symphony sessions, still need the local model.
@@ -409,6 +413,14 @@ key raises `orchestra.providers.MissingAPIKey`, an ordinary exception your progr
 always comes from the folder the session was created in).
 
 ## Exceptions and flags
+
+- **While Claude uses your tools, they're reachable on this Mac:** for the length of that one call a
+  small server listens on `127.0.0.1`. Every request needs a secret made for that call, kept in a
+  file only this user can read. Another program running as you could read that file while the call runs.
+- **A Claude call with tools uses a narrower switch to shut out this Mac's Claude Code setup**
+  (`--setting-sources ""` instead of `--safe-mode`, which would also shut out the tools). It reads no
+  settings files, so no hooks, plugins or connectors load; the check after the call covers tools and
+  tool servers, not everything else that switch might miss.
 
 - **Claude calls leave this Mac** (`model="claude:..."`): the prompt goes to Anthropic. Everything else
   in orchestra is local. An app only gets Claude by naming it.

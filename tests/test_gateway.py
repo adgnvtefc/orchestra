@@ -374,7 +374,7 @@ class TestClaude:
         (record,) = read_log(orchestra_dir, "textbot")
         assert headers["X-Orchestra-Record"] == record["id"]
         assert record["request"] == self.BODY
-        assert record["response"]["ran"] == [{"tool": "WebSearch", "input": {"query": "6 times 7"}, "result": "42", "failed": False}]
+        assert record["response"]["ran"] == [{"id": "t1", "tool": "WebSearch", "ran_by": "claude", "input": {"query": "6 times 7"}, "result": "42", "failed": False}]
         assert fake.requests == []  # the local model was never asked
 
     def test_an_openai_client_reads_the_answer(self, serve, claude):
@@ -391,6 +391,13 @@ class TestClaude:
         assert "`temperature`" in body["error"]["message"]
         (record,) = read_log(orchestra_dir, "textbot")
         assert record["error"].startswith("NotSupported:")
+        assert claude.calls == []
+
+    def test_tools_are_a_400_over_http(self, serve, claude):
+        # Claude calls tools during the call, and an HTTP caller's tools can't be run from here.
+        url, _ = serve()
+        status, _, body = post(url, body={**self.BODY, "tools": [{"type": "function", "function": {"name": "bash", "parameters": {}}}]})
+        assert status == 400 and "only from a caller that runs them" in body["error"]["message"]
         assert claude.calls == []
 
     def test_the_command_failing_is_a_502(self, serve, claude):

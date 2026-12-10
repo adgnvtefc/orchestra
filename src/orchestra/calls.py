@@ -19,7 +19,7 @@ look like, is the provider's (providers/omlx.py).
 """
 
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from orchestra import records
@@ -41,9 +41,9 @@ class Reply:
     # The server's whole response as JSON, exactly as sent (oMLX's extra fields included).
     # For passing on unchanged, as the gateway does. Not recorded: the record already has its content.
     raw: dict
-    # Tools the provider ran by itself during the call (Claude's web searches, say), in order:
-    # [{"tool", "input", "result", "failed"}]. Not tool_calls: those are for the caller to run.
-    # Empty for the local model, which never runs anything itself.
+    # Tools that ran during the call, in order: Claude's own (web searches) and the caller's that
+    # Claude called through run_tool. [{"id", "tool", "ran_by", "input", "result", "failed"}].
+    # Not tool_calls: those are still for the caller to run. Empty for the local model.
     ran: list[dict] = field(default_factory=list)
 
     @property
@@ -64,7 +64,8 @@ class Reply:
 def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float | None = None,
          max_tokens: int | None = None, tools: list[dict] | None = None, metadata: dict | None = None,
          parent: str | None = None, session: str | None = None, symphony: str | None = None,
-         ephemeral: bool = False, keep_images: bool = False) -> Reply:
+         ephemeral: bool = False, keep_images: bool = False,
+         run_tool: Callable[[dict, str | None], str] | None = None, web: bool | None = None) -> Reply:
     """Send `messages` to `model`, record the call under `app`, and return the reply.
 
     `metadata` is yours: any JSON-storable dict, kept with the record and never read here.
@@ -79,6 +80,18 @@ def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float |
 
     `ephemeral=True`: nothing is recorded, not even a failure; everything else is the same
     (the app and metadata are still checked, so a mistake fails the same way either way).
+
+    Two options are for Claude (a model named "claude:<model>": providers/claude_cli.py):
+
+    `run_tool` lets Claude use `tools` during the call. The local model answers with
+    reply.tool_calls and the caller runs them afterwards; Claude can't hand a call back, so it
+    calls run_tool(call, parent) each time it wants one and waits for the result as text. `call`
+    has the shape of one of reply.tool_calls; `parent` is this call's record id (None if
+    ephemeral), for the caller to link whatever it records. What ran is in reply.ran. With a
+    local model, run_tool isn't used.
+
+    `web`: whether Claude may also search the web and open pages by itself. Left out, it may
+    when it's given no tools and may not when it is. A local model can't: `web` is refused.
     """
     record = records.start("chat", app=app, metadata=metadata, parent=parent, session=session, symphony=symphony)
     # Exactly what's sent. Unset options are left out, so the server's defaults apply.
@@ -89,12 +102,14 @@ def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float |
         request["max_tokens"] = max_tokens
     if tools:  # some servers reject an empty tools list
         request["tools"] = tools
+    if web is not None:
+        request["web"] = web
     # Recorded as sent, but for images inside it (records.without_images), unless they're to be kept.
     record["request"] = request if keep_images else {**request, "messages": records.without_images(request["messages"])}
 
     started = time.monotonic()
     try:
-        answer = send(request)
+        answer = send(request, (lambda call: run_tool(call, None if ephemeral else record["id"])) if run_tool else None)
     except BaseException as error:  # Ctrl-C included: an interrupted call is still a call
         record["seconds"] = _since(started)
         record["error"] = f"{type(error).__name__}: {error}"

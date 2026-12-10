@@ -145,9 +145,25 @@ Before an app uses it:
   here (a photo, a message). Use it only where the app chose it on purpose, never as a fallback.
 - **It counts against the Claude plan** the command is signed in to, which has limits.
 - **Claude can search the web and open pages, and nothing else.** It can't read or change files, and it
-  can't take your `tools`.
-- **Text only.** `tools`, `temperature`, `max_tokens`, images, and a conversation with tool calls or tool
+  can't use your tools unless you run them for it (below).
+- **Text only.** `temperature`, `max_tokens`, images, and a conversation with tool calls or tool
   results in it raise `orchestra.providers.claude_cli.NotSupported` (recorded, then raised).
+- **Your own tools work, differently from the local model.** The local model answers with
+  `reply.tool_calls` and you run them and call again. Claude can't hand a call back, so you give
+  `chat()` a function that runs one, and Claude calls it during the call:
+
+  ```python
+  def run_tool(call, parent):      # call: {"id", "type", "function": {"name", "arguments"}}; parent: this call's record id
+      arguments = json.loads(call["function"]["arguments"])
+      return my_tools[call["function"]["name"]](**arguments)   # the result, as text
+
+  reply = chat(app=APP, model="claude:sonnet", messages=[...], tools=[...], run_tool=run_tool)
+  reply.content, reply.ran         # the final answer; and each tool that ran, with "ran_by": "orchestra"
+  ```
+
+  What your tool may do is yours to decide, in `run_tool`. Given tools, Claude doesn't also search the
+  web unless you pass `web=True` (and `web=False` turns the web off for a call without tools). Without
+  `run_tool`, and through the gateway, `tools` is refused.
 - **A conversation works:** send system messages, then user and assistant messages in turn, ending with
   a user message, as with the local model. Orchestra writes the earlier turns into one prompt for Claude.
 - **Sessions:** an agent whose file says `model: claude:sonnet`, `temperature: null` and `tools: []` runs

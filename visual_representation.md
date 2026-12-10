@@ -445,6 +445,7 @@ src/orchestra/
   providers/    __init__.py     send() and check(): pick the provider from the model's name
                 omlx.py         the model server: client (cached; 600 s timeout, 2 retries), send (the only code that has a client or knows oMLX's responses)
                 claude_cli.py   Claude through the `claude` command: the locked-down command line, running it, reading what it prints
+                tool_server.py  how the `claude` command reaches the caller's tools: a small local server, alive for one call
   tools/        base.py, toolset.py, builtin/{fs,shell}.py
   policy.py  config.py  environment.py  session.py  tracer.py  provenance.py  sandbox.py
 ```
@@ -715,7 +716,62 @@ sequenceDiagram
   the same and is answered in the shape an OpenAI client expects. Its model list is the local server's,
   then Claude's when the command is installed. A request Claude can't take is a 400; the command failing
   is a 502. The gateway asks for the local server's key whichever model is wanted.
-- **Not built:** orchestra's own tools for Claude (so no agents with tools, no symphony sessions), and images.
+- **Not built:** agents with tools and symphony sessions on Claude (section 16 is the first step), and images.
+
+---
+
+## 16. Claude with the caller's tools
+
+The local model asks for a tool and waits; orchestra runs it and sends the result in the next call
+(section 2). The `claude` command can't do that: it runs its own loop and only gives back a final
+answer. But it can load tools from a small server and call them itself. So for one call, orchestra
+is that server.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Caller as the caller<br/>(chat with tools= and run_tool=)
+    participant Cli as claude_cli.py
+    participant Server as ToolServer<br/>(tool_server.py)
+    participant Cmd as the claude command
+    participant Anthropic
+
+    Caller->>Cli: the request, its tools, and a function that runs one
+    Cli->>Server: start: 127.0.0.1, a free port, a new secret
+    Cli->>Cmd: run it, pointed at the server<br/>(address and secret in a file only this user can read)
+    Cmd->>Server: which tools do you have?
+    Server-->>Cmd: the request's tools
+    Cmd->>Anthropic: the prompt, and those tools
+    loop each tool Claude wants
+        Anthropic-->>Cmd: call read_file("content/plan.md")
+        Cmd->>Server: tools/call
+        Server->>Caller: run_tool(the call)
+        Note over Caller: the caller decides what the tool may do,<br/>runs it, and records it
+        Caller-->>Server: the result, as text
+        Server-->>Cmd: the result
+        Cmd->>Anthropic: the result
+    end
+    Anthropic-->>Cmd: the final answer
+    Cmd-->>Cli: what it started with, each step, the result
+    Cli->>Server: stop
+    Note over Cli: check it started with exactly<br/>the tools it was given
+    Cli-->>Caller: the answer, and what ran (ran)
+```
+
+- **The tools are the caller's own.** The server offers exactly the function schemas in the request, the
+  same ones a local model would be sent, and hands each call to the caller's `run_tool` in the shape a
+  local model's tool call has. What a tool may do is decided where it always was.
+- **Kept to itself.** The server listens on this Mac only, on a port picked at start, for one call. Every
+  request must carry its secret, which reaches the command in a file only this user can read, never on
+  the command line. One tool runs at a time, even if Claude asks for two at once.
+- **Claude gets those tools and nothing else.** A call that's given tools doesn't get the web tools unless
+  it says `web=True`. After the call, orchestra checks the command started with exactly the tools it was
+  given and no other tool server, and throws the answer away otherwise.
+- **`reply.ran` says who ran what:** `ran_by` is `"orchestra"` for one of the caller's tools and `"claude"`
+  for one of its own (a web search).
+- **Not through the gateway:** an HTTP caller's tools can't be run from here, so `tools` is still a 400 there.
+- **Not built yet:** the agent loop doesn't pass its tools this way, so sessions and symphonies on Claude
+  come next (requirements, "Claude with orchestra's tools").
 
 ---
 
@@ -731,4 +787,4 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.
 - **Context management:** compaction when the conversation nears the 32k window.
-- **Claude with orchestra's tools** (section 15): its own read-only tools for it (a symphony's, first), so symphony sessions can run on it; images.
+- **Claude in sessions and symphonies** (section 16): the agent loop passing its tools to Claude; then memory of what it read across turns; images.

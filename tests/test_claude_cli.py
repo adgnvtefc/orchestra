@@ -3,6 +3,8 @@ command: run() is replaced with a scripted one, or COMMAND points at a small scr
 
 import json
 import stat
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -54,7 +56,7 @@ def claude(monkeypatch):
     script.calls = []
     script(started(), result())
 
-    def run(command, prompt):
+    def run(command, prompt, tool_servers=None):
         script.calls.append((command, prompt))
         return script.output
     monkeypatch.setattr(claude_cli, "run", run)
@@ -154,7 +156,7 @@ class TestConversation:
 
 
 class TestNotSupported:
-    @pytest.mark.parametrize("option_name, value", [("tools", [{"type": "function"}]), ("temperature", 0.2), ("max_tokens", 100)])
+    @pytest.mark.parametrize("option_name, value", [("temperature", 0.2), ("max_tokens", 100)])
     def test_options_the_command_has_no_setting_for(self, claude, option_name, value):
         with pytest.raises(NotSupported, match=option_name):
             claude_cli.send({**ASK, option_name: value})
@@ -252,8 +254,8 @@ class TestRan:
                result("3.15"))
         answer = claude_cli.send(ASK)
         assert answer["ran"] == [
-            {"tool": "WebSearch", "input": {"query": "newest python"}, "result": "Links: python.org", "failed": False},
-            {"tool": "WebFetch", "input": {"url": "https://python.org", "prompt": "Which version?"}, "result": "3.15", "failed": False}]
+            {"id": "t1", "tool": "WebSearch", "ran_by": "claude", "input": {"query": "newest python"}, "result": "Links: python.org", "failed": False},
+            {"id": "t2", "tool": "WebFetch", "ran_by": "claude", "input": {"url": "https://python.org", "prompt": "Which version?"}, "result": "3.15", "failed": False}]
         assert answer["tool_calls"] == []  # they aren't for orchestra to run
 
     def test_two_asked_for_at_once(self, claude):
@@ -267,19 +269,120 @@ class TestRan:
     def test_a_tool_that_failed(self, claude):
         claude(started(), asks("t1", "WebFetch", url="https://nowhere.invalid"), gets("t1", "Could not resolve host", failed=True), result())
         assert claude_cli.send(ASK)["ran"] == [
-            {"tool": "WebFetch", "input": {"url": "https://nowhere.invalid"}, "result": "Could not resolve host", "failed": True}]
+            {"id": "t1", "tool": "WebFetch", "ran_by": "claude", "input": {"url": "https://nowhere.invalid"}, "result": "Could not resolve host", "failed": True}]
 
     def test_a_result_that_never_arrived(self, claude):
         claude(started(), asks("t1", "WebSearch", query="a"), result())
-        assert claude_cli.send(ASK)["ran"] == [{"tool": "WebSearch", "input": {"query": "a"}, "result": None, "failed": False}]
+        assert claude_cli.send(ASK)["ran"] == [{"id": "t1", "tool": "WebSearch", "ran_by": "claude", "input": {"query": "a"}, "result": None, "failed": False}]
 
-    def test_a_result_in_parts_is_kept_as_json(self, claude):
-        claude(started(), asks("t1", "WebSearch", query="a"), gets("t1", [{"type": "text", "text": "found"}]), result())
-        assert claude_cli.send(ASK)["ran"][0]["result"] == '[{"type": "text", "text": "found"}]'
+    def test_a_result_in_text_parts_is_joined(self, claude):
+        claude(started(), asks("t1", "WebSearch", query="a"), gets("t1", [{"type": "text", "text": "found"}, {"type": "text", "text": "more"}]), result())
+        assert claude_cli.send(ASK)["ran"][0]["result"] == "found\nmore"
+
+    @pytest.mark.parametrize("content", [[{"type": "image", "data": "AAAA"}], [], {"odd": 1}])
+    def test_any_other_result_is_kept_as_json(self, claude, content):
+        claude(started(), asks("t1", "WebSearch", query="a"), gets("t1", content), result())
+        assert claude_cli.send(ASK)["ran"][0]["result"] == json.dumps(content)
 
     def test_a_result_for_something_never_asked_is_ignored(self, claude):
         claude(started(), gets("t9", "stray"), {"type": "user", "message": {"content": "plain text"}}, result())
         assert claude_cli.send(ASK)["ran"] == []
+
+
+READ = {"type": "function", "function": {"name": "read_file", "description": "Read a file.",
+                                        "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}}
+OURS = "mcp__orchestra__read_file"  # read_file, as the command names a tool that came from orchestra's tool server
+SERVED = [{"name": "orchestra", "status": "connected"}]
+
+
+class TestTools:
+    """A request with the caller's tools: served to the command for the length of the call."""
+
+    WITH_TOOLS = {**ASK, "tools": [READ]}
+
+    def test_without_a_way_to_run_them_they_are_refused(self, claude):
+        with pytest.raises(NotSupported, match="only from a caller that runs them"):
+            claude_cli.send(self.WITH_TOOLS)
+        assert claude.calls == []
+
+    def test_the_command_gets_the_callers_tools_and_no_others(self, claude):
+        claude(started(tools=[OURS], connectors=SERVED), result())
+        claude_cli.send(self.WITH_TOOLS, run_tool=lambda call: "unused")
+        command, _ = claude.calls[0]
+        assert option(command, "--tools") == ""  # none of Claude Code's own: not even the web ones
+        assert option(command, "--allowedTools") == OURS
+        assert option(command, "--permission-prompts") == "none"
+        assert option(command, "--setting-sources") == "" and "--safe-mode" not in command  # --safe-mode would switch the tool server off
+        assert "--strict-mcp-config" in command and "--dangerously-skip-permissions" not in command
+
+    def test_the_command_is_pointed_at_a_live_tool_server_that_runs_the_callers_function(self, monkeypatch):
+        # run() is given the server's config while the server is up: here a stand-in for the
+        # command calls the tool over HTTP, as Claude Code would, in the middle of the call.
+        asked = []
+
+        def run(command, prompt, tool_servers=None):
+            entry = tool_servers["mcpServers"]["orchestra"]
+            request = urllib.request.Request(entry["url"], headers=entry["headers"], method="POST", data=json.dumps(
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "read_file", "arguments": {"path": "content/plan.md"}}}).encode())
+            with urllib.request.urlopen(request, timeout=10) as response:
+                got = json.load(response)["result"]["content"][0]["text"]
+            return printed(started(tools=[OURS], connectors=SERVED), asks("t1", OURS, path="content/plan.md"), gets("t1", got), result("It says hello."))
+        monkeypatch.setattr(claude_cli, "run", run)
+
+        def run_tool(call):
+            asked.append(call)
+            return "hello from the plan"
+        answer = claude_cli.send(self.WITH_TOOLS, run_tool=run_tool)
+        assert answer["content"] == "It says hello."
+        assert [(call["function"]["name"], call["function"]["arguments"]) for call in asked] == [("read_file", '{"path": "content/plan.md"}')]
+        assert answer["ran"] == [{"id": "t1", "tool": "read_file", "ran_by": "orchestra", "input": {"path": "content/plan.md"},
+                                  "result": "hello from the plan", "failed": False}]
+        assert answer["tool_calls"] == []  # already run: nothing is left for the caller
+
+    def test_the_tool_server_is_gone_when_the_call_is_over(self, monkeypatch):
+        seen = {}
+
+        def run(command, prompt, tool_servers=None):
+            seen["url"] = tool_servers["mcpServers"]["orchestra"]["url"]
+            return printed(started(tools=[OURS], connectors=SERVED), result())
+        monkeypatch.setattr(claude_cli, "run", run)
+        claude_cli.send(self.WITH_TOOLS, run_tool=lambda call: "unused")
+        with pytest.raises(urllib.error.URLError):
+            urllib.request.urlopen(seen["url"], timeout=2)
+
+    def test_the_web_tools_come_with_them_only_if_asked(self, claude):
+        claude(started(tools=[OURS, "WebSearch", "WebFetch"], connectors=SERVED), result())
+        claude_cli.send({**self.WITH_TOOLS, "web": True}, run_tool=lambda call: "unused")
+        command, _ = claude.calls[0]
+        assert option(command, "--tools") == "WebSearch,WebFetch"
+        assert option(command, "--allowedTools") == f"WebSearch,WebFetch,{OURS}"
+
+    def test_a_plain_call_can_go_without_the_web(self, claude):
+        claude(started(tools=[]), result())
+        claude_cli.send({**ASK, "web": False})
+        command, _ = claude.calls[0]
+        assert option(command, "--tools") == "" and "--allowedTools" not in command and "--safe-mode" in command
+
+    def test_starting_without_the_callers_tools_throws_the_answer_away(self, claude):
+        claude(started(tools=[], connectors=SERVED), result())  # the tool server didn't connect
+        with pytest.raises(ClaudeError, match=r"without the caller's tools \(\['mcp__orchestra__read_file'\]\)"):
+            claude_cli.send(self.WITH_TOOLS, run_tool=lambda call: "unused")
+
+    def test_starting_with_the_web_tools_when_they_werent_asked_for(self, claude):
+        claude(started(tools=[OURS, "WebSearch"], connectors=SERVED), result())
+        with pytest.raises(ClaudeError, match=r"\['WebSearch'\]"):
+            claude_cli.send(self.WITH_TOOLS, run_tool=lambda call: "unused")
+
+    @pytest.mark.parametrize("connectors", [[], [{"name": "orchestra"}, {"name": "gmail"}], [{"name": "gmail"}]])
+    def test_starting_with_any_other_tool_servers(self, claude, connectors):
+        claude(started(tools=[OURS], connectors=connectors), result())
+        with pytest.raises(ClaudeError, match="tool servers"):
+            claude_cli.send(self.WITH_TOOLS, run_tool=lambda call: "unused")
+
+    def test_a_plain_call_must_have_no_tool_server_at_all(self, claude):
+        claude(started(connectors=SERVED), result())
+        with pytest.raises(ClaudeError, match="tool servers"):
+            claude_cli.send(ASK)
 
 
 class TestFailures:
@@ -367,6 +470,15 @@ class TestRun:
         with pytest.raises(ClaudeError, match=r"exit code 3\): unknown option"):
             claude_cli.run([claude_cli.COMMAND], "hello")
 
+    def test_tool_servers_go_in_a_file_only_this_user_can_read_not_on_the_command_line(self, tmp_path, monkeypatch):
+        # The script prints its arguments, then the file's permissions and contents.
+        script(tmp_path, monkeypatch, 'echo "$@"; for last; do :; done; stat -f "%Lp" "$last"; cat "$last"\n')
+        config = {"mcpServers": {"orchestra": {"type": "http", "url": "http://127.0.0.1:1/mcp", "headers": {"Authorization": "Bearer s3cret"}}}}
+        arguments, permissions, contents = claude_cli.run([claude_cli.COMMAND, "--print"], "", config).splitlines()
+        assert "s3cret" not in arguments and arguments.startswith("--print --mcp-config ") and arguments.endswith("/tool-servers.json")
+        assert permissions == "600" and json.loads(contents) == config
+        assert not Path(arguments.split()[-1]).exists()  # removed with the folder
+
     def test_a_whole_call_through_a_script(self, tmp_path, monkeypatch):
         (tmp_path / "out.jsonl").write_text(printed(started(), result("from the script")))
         script(tmp_path, monkeypatch, f'cat > /dev/null; cat "{tmp_path}/out.jsonl"\n')
@@ -389,7 +501,7 @@ class TestChat:
     def test_what_claude_ran_is_on_the_reply_and_in_the_record(self, claude):
         claude(started(), asks("t1", "WebSearch", query="newest python"), gets("t1", "Links: python.org"), result("3.15"))
         answer = chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"])
-        ran = [{"tool": "WebSearch", "input": {"query": "newest python"}, "result": "Links: python.org", "failed": False}]
+        ran = [{"id": "t1", "tool": "WebSearch", "ran_by": "claude", "input": {"query": "newest python"}, "result": "Links: python.org", "failed": False}]
         assert answer.ran == ran and answer.tool_calls == []
         (record,) = records.read("orchestra-test")
         assert record["response"]["ran"] == ran
@@ -399,6 +511,55 @@ class TestChat:
         chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"])
         (record,) = records.read("orchestra-test")
         assert "ran" not in record["response"]
+
+    def test_run_tool_is_given_each_call_and_this_calls_record_id(self, monkeypatch):
+        def run(command, prompt, tool_servers=None):
+            entry = tool_servers["mcpServers"]["orchestra"]
+            urllib.request.urlopen(urllib.request.Request(entry["url"], headers=entry["headers"], method="POST", data=json.dumps(
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "read_file", "arguments": {"path": "a.txt"},
+                                                                              "_meta": {"claudecode/toolUseId": "t1"}}}).encode()), timeout=10).close()
+            return printed(started(tools=[OURS], connectors=SERVED), asks("t1", OURS, path="a.txt"), gets("t1", "A"), result("A"))
+        monkeypatch.setattr(claude_cli, "run", run)
+        seen = []
+        answer = chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"], tools=[READ],
+                      run_tool=lambda call, parent: seen.append((call, parent)) or "A")
+        assert seen == [({"id": "t1", "type": "function", "function": {"name": "read_file", "arguments": '{"path": "a.txt"}'}}, answer.id)]
+        (record,) = records.read("orchestra-test")
+        assert record["request"]["tools"] == [READ] and "web" not in record["request"]
+        assert record["response"]["ran"] == answer.ran == [
+            {"id": "t1", "tool": "read_file", "ran_by": "orchestra", "input": {"path": "a.txt"}, "result": "A", "failed": False}]
+
+    def test_an_ephemeral_calls_run_tool_gets_no_record_id(self, monkeypatch):
+        def run(command, prompt, tool_servers=None):
+            entry = tool_servers["mcpServers"]["orchestra"]
+            urllib.request.urlopen(urllib.request.Request(entry["url"], headers=entry["headers"], method="POST", data=json.dumps(
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "read_file", "arguments": {}}}).encode()), timeout=10).close()
+            return printed(started(tools=[OURS], connectors=SERVED), result())
+        monkeypatch.setattr(claude_cli, "run", run)
+        parents = []
+        chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"], tools=[READ], ephemeral=True,
+             run_tool=lambda call, parent: parents.append(parent) or "A")
+        assert parents == [None]
+
+    def test_web_is_recorded_when_it_was_said(self, claude):
+        claude(started(tools=[]), result())
+        chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"], web=False)
+        (record,) = records.read("orchestra-test")
+        assert record["request"] == {**ASK, "web": False}
+
+    def test_web_with_a_local_model_is_refused_and_recorded(self, claude, monkeypatch):
+        fake = use_model(monkeypatch, FakeClient([reply("unused")]))
+        with pytest.raises(ValueError, match="`web` is for Claude"):
+            chat(app="orchestra-test", model="Qwen3.8-27B-MLX-8bit", messages=ASK["messages"], web=True)
+        assert fake.requests == []
+        (record,) = records.read("orchestra-test")
+        assert record["error"].startswith("ValueError: `web` is for Claude")
+
+    def test_run_tool_with_a_local_model_is_not_used(self, monkeypatch):
+        use_model(monkeypatch, FakeClient([reply("local")]))
+        answer = chat(app="orchestra-test", model="Qwen3.8-27B-MLX-8bit", messages=ASK["messages"], tools=[READ],
+                      run_tool=lambda call, parent: pytest.fail("a local model's tools are run by the caller, afterwards"))
+        assert answer.content == "local" and answer.ran == []
 
     def test_a_refused_request_is_recorded_with_its_error(self, claude):
         with pytest.raises(NotSupported):

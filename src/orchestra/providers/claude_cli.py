@@ -7,15 +7,22 @@ count against that plan. Nothing here is local: the prompt goes to Anthropic.
 
 Three ways this differs from oMLX, the local server:
 
-  Claude can't change anything. The command is started with only two tools, web search
-  and opening a web page (TOOLS), in an empty temporary folder, with none of your
-  Claude Code settings, connectors, skills or hooks (see command()). After each call,
-  send() checks the tools the command says it started with, and fails if there were others.
+  Claude can't change anything by itself. The command is started with only two tools of
+  its own, web search and opening a web page (TOOLS), in an empty temporary folder, with
+  none of your Claude Code settings, connectors, skills or hooks (see command()). After each
+  call, send() checks the tools the command says it started with, and fails if there were
+  others.
 
   Claude runs its tools itself. With oMLX the model asks for a tool and orchestra runs it;
   here a search happens inside the one call, and what comes back is the final answer, plus
-  a list of what Claude ran on the way (the answer's "ran"). So a request can't carry
-  orchestra's tools.
+  a list of what Claude ran on the way (the answer's "ran").
+
+  So the caller's tools reach it another way. A request may carry `tools` if the caller
+  also gives send() a function that runs one (run_tool): for the length of the call,
+  orchestra serves those tools to the command (tool_server.py), and each time Claude calls
+  one, that function runs it. What a tool may do is still decided where it always is, by
+  the caller. A call that's given tools doesn't get the web ones too, unless the request
+  says "web": true.
 
   The command takes one prompt, not a list of messages. A request with one user message
   is passed on as it is. A longer conversation is written out into the prompt, each earlier
@@ -31,10 +38,15 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
+from pathlib import Path
+
+from orchestra.providers import tool_server
+from orchestra.providers.tool_server import ToolServer
 
 PREFIX = "claude:"  # "claude:sonnet": the part after it is the command's --model
 COMMAND = "claude"  # found on PATH. Tests point this at a script
-TOOLS = ("WebSearch", "WebFetch")  # the only tools Claude starts with: both only read the web
+TOOLS = ("WebSearch", "WebFetch")  # the only tools of its own Claude can start with: both only read the web
 # The models a gateway lists (models()). Not a limit: whatever follows "claude:" is passed to the
 # command, which knows these short names and full model names too.
 LISTED = ("haiku", "sonnet", "opus", "fable")
@@ -66,44 +78,76 @@ def check() -> None:
         raise ClaudeError(f"the `{COMMAND}` command isn't installed, or isn't on PATH")
 
 
-def send(request: dict) -> dict:
+def send(request: dict, run_tool: Callable[[dict], str] | None = None) -> dict:
     """Send one chat request to Claude; return the answer as the same plain dict as omlx.send().
 
     `request` is {"model": "claude:<model>", "messages": [...]}: system messages, then user
-    and assistant messages in turn, ending with a user message. Raises NotSupported if it
-    holds anything else (tools, temperature, max_tokens, images, tool calls or their results).
+    and assistant messages in turn, ending with a user message. It may also hold:
+
+        "tools"   function schemas, as for a local model. Only with `run_tool`, which runs one
+                  call ({"id", "type", "function": {"name", "arguments"}}) and returns its
+                  result as text: Claude calls them during this one call (tool_server.py)
+        "web"     whether Claude may also search the web and open pages by itself. Left out,
+                  it may when it has no other tools, and may not when it was given some
+
+    Raises NotSupported for anything else (temperature, max_tokens, images, tool calls or
+    their results in the messages), and for tools without run_tool.
     """
     system, prompt = _system_and_prompt(request)
-    events = _events(run(command(request["model"].removeprefix(PREFIX), system), prompt))
-    return _answer(events)
+    tools = request.get("tools") or []
+    if tools and run_tool is None:
+        raise NotSupported("a Claude call can take `tools` only from a caller that runs them during the call "
+                           "(chat(..., run_tool=...)); over HTTP there is no way to")
+    own = TOOLS if request.get("web", not tools) else ()
+    model = request["model"].removeprefix(PREFIX)
+    if not tools:
+        return _answer(_events(run(command(model, system, own), prompt)), own, offered=[])
+    with ToolServer(tools, run_tool) as server:
+        printed = run(command(model, system, own, server.names), prompt, server.config())
+    return _answer(_events(printed), own, offered=server.names)
 
 
-def command(model: str, system: str) -> list[str]:
-    """The command line for one call. Every switch after --model is part of the lock-down."""
-    tools = ",".join(TOOLS)
+def command(model: str, system: str, own: tuple[str, ...] = TOOLS, offered: list[str] | tuple = ()) -> list[str]:
+    """The command line for one call. Every switch after --model is part of the lock-down.
+
+    `own`: which of Claude Code's own tools exist for this call (the web ones, or none).
+    `offered`: the names of the caller's tools, served by a tool server (send()).
+    """
+    allowed = [*own, *offered]
     return [
         COMMAND,
         "--print",  # answer once and exit, instead of opening the interactive program
         "--output-format", "stream-json", "--verbose",  # one JSON object per line: what it started with, each step, the result
         "--model", model,
-        "--tools", tools,  # the only tools that exist for this call: no bash, no file tools
-        "--allowedTools", tools,  # those two run without asking...
+        "--tools", ",".join(own),  # the only tools of its own that exist for this call: no bash, no file tools ("": none at all)
+        *(["--allowedTools", ",".join(allowed)] if allowed else []),  # these run without asking...
         "--permission-prompts", "none",  # ...and anything that would ask is refused
-        "--safe-mode",  # no CLAUDE.md, skills, plugins or hooks from this Mac
+        # None of this Mac's Claude Code setup: no CLAUDE.md, skills, plugins or hooks. --safe-mode is
+        # the thorough switch, but it turns tool servers off as well, so a call that offers tools
+        # uses the narrower one: no settings files are read (hooks and plugins are switched on there).
+        *(["--setting-sources", ""] if offered else ["--safe-mode"]),
         "--disable-slash-commands",
-        "--strict-mcp-config",  # no connectors (Gmail and the like): none are passed, so none load
+        "--strict-mcp-config",  # no connectors (Gmail and the like): only the tool server run() passes, if any
         "--no-session-persistence",  # Claude Code keeps no transcript: orchestra's record is the only copy
         "--system-prompt", system,  # the request's own, in place of Claude Code's (which is about coding)
     ]
 
 
-def run(command: list[str], prompt: str) -> str:
+def run(command: list[str], prompt: str, tool_servers: dict | None = None) -> str:
     """Run the command with `prompt` on its standard input; return what it printed.
 
     It runs in a new empty folder, removed afterwards, so there is no project around it.
+    `tool_servers` (ToolServer.config()) is written to a file in that folder that only this
+    user can read, and the command is pointed at the file: it holds the server's secret, and
+    a command line can be read by every program on this Mac.
     Tests replace this function with a scripted one.
     """
     with tempfile.TemporaryDirectory(prefix="orchestra-claude-") as folder:
+        if tool_servers is not None:
+            file = Path(folder) / "tool-servers.json"
+            file.touch(mode=0o600)
+            file.write_text(json.dumps(tool_servers))
+            command = [*command, "--mcp-config", str(file)]
         try:
             finished = subprocess.run(command, input=prompt, capture_output=True, text=True,
                                       cwd=folder, env=environment(), timeout=TIMEOUT)
@@ -130,7 +174,7 @@ def environment() -> dict:
 
 def _system_and_prompt(request: dict) -> tuple[str, str]:
     """Split a request into the system prompt and the one prompt the command takes."""
-    for option in ("tools", "temperature", "max_tokens"):
+    for option in ("temperature", "max_tokens"):
         if option in request:
             raise NotSupported(f"a Claude call can't take `{option}`: the `claude` command has no such setting")
     system = [_text(message) for message in request["messages"] if message.get("role") == "system"]
@@ -188,8 +232,9 @@ def _events(printed: str) -> list[dict]:
         raise ClaudeError(f"the `claude` command printed something that isn't JSON: {printed.strip()[:300]}") from None
 
 
-def _answer(events: list[dict]) -> dict:
-    """Turn the command's events into the plain dict send() returns.
+def _answer(events: list[dict], own: tuple[str, ...], offered: list[str]) -> dict:
+    """Turn the command's events into the plain dict send() returns, after checking that the
+    command started with the tools it was meant to have (`own` and `offered`) and no others.
 
     The events that matter here:
       {"type": "system", "subtype": "init", "tools": [...], "mcp_servers": [...], "model": ...}
@@ -204,10 +249,14 @@ def _answer(events: list[dict]) -> dict:
     result = next((event for event in events if event.get("type") == "result"), None)
     if started is None or result is None:
         raise ClaudeError("the `claude` command stopped without a result")
-    extra = sorted(set(started.get("tools", [])) - set(TOOLS))
-    if extra or started.get("mcp_servers"):
+    extra = sorted(set(started.get("tools", [])) - {*own, *offered})
+    servers = [server.get("name") for server in started.get("mcp_servers", [])]
+    if extra or servers != ([tool_server.NAME] if offered else []):
         raise ClaudeError(f"the `claude` command started with more than it should have (tools: {extra}, "
-                          f"connectors: {started.get('mcp_servers')}): its answer is thrown away")
+                          f"tool servers: {servers}): its answer is thrown away")
+    missing = sorted(set(offered) - set(started.get("tools", [])))
+    if missing:  # the tool server didn't connect: Claude answered without the tools it was meant to have
+        raise ClaudeError(f"the `claude` command started without the caller's tools ({missing}): its answer is thrown away")
     if result.get("is_error"):
         raise ClaudeError(str(result.get("result") or result.get("subtype")))
 
@@ -246,11 +295,15 @@ def _answer(events: list[dict]) -> dict:
 
 
 def _ran(events: list[dict]) -> list[dict]:
-    """The tools Claude ran by itself during the call, in order:
+    """The tools that ran during the call, in the order Claude asked for them:
 
-        [{"tool": "WebSearch", "input": {"query": "..."}, "result": "...", "failed": False}, ...]
+        [{"id": "toolu_1", "tool": "WebSearch", "ran_by": "claude", "input": {"query": "..."}, "result": "...", "failed": False},
+         {"id": "toolu_2", "tool": "read_file", "ran_by": "orchestra", "input": {"path": "..."}, "result": "...", "failed": False}]
 
-    Claude asking for a tool, and the tool's result, are two events, tied by an id:
+    `ran_by` says whose tool it was: "claude" for its own (the web ones), "orchestra" for one
+    of the caller's, reached through the tool server; `id` is then the id the caller's
+    run_tool was given. Claude asking for a tool, and the tool's result, are two events tied
+    by that id:
       {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_1", "name": "WebSearch", "input": {...}}]}}
       {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "...", "is_error": false}]}}
     `result` is None if the call ended before the tool's result arrived.
@@ -262,12 +315,23 @@ def _ran(events: list[dict]) -> list[dict]:
         content = event.get("message", {}).get("content")
         for part in content if isinstance(content, list) else []:
             if part.get("type") == "tool_use":
-                ran[part["id"]] = {"tool": part.get("name"), "input": part.get("input"), "result": None, "failed": False}
+                name = str(part.get("name"))  # one of the caller's is called "mcp__orchestra__<its name>"
+                ran[part["id"]] = {"id": part["id"], "tool": name.removeprefix(tool_server.PREFIX),
+                                   "ran_by": "orchestra" if name.startswith(tool_server.PREFIX) else "claude",
+                                   "input": part.get("input"), "result": None, "failed": False}
             elif part.get("type") == "tool_result" and part.get("tool_use_id") in ran:
-                result = part.get("content")
-                ran[part["tool_use_id"]].update(result=result if isinstance(result, str) else json.dumps(result),
-                                                failed=bool(part.get("is_error")))
+                ran[part["tool_use_id"]].update(result=_result_text(part.get("content")), failed=bool(part.get("is_error")))
     return list(ran.values())
+
+
+def _result_text(content) -> str:
+    """A tool result as text. It's a string, or a list of parts; parts that are all text are
+    joined, and anything else is kept as JSON."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list) and content and all(isinstance(part, dict) and part.get("type") == "text" for part in content):
+        return "\n".join(part.get("text", "") for part in content)
+    return json.dumps(content)
 
 
 def models() -> list[dict]:

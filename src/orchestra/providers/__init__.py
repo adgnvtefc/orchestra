@@ -3,8 +3,10 @@
     omlx.py         the local oMLX server (OpenAI-compatible): client(), send(), and for a
                     gateway in front of it: models(), accepts_key(), error_response()
     claude_cli.py   Claude, through the `claude` command on this Mac: send(), and for a gateway:
-                    models(), error_response(). Not local, and limited to chat and web search
-                    (the module says how)
+                    models(), error_response(). Not local, and limited to chat, web search and
+                    the caller's own tools (the module says how)
+    tool_server.py  how the `claude` command reaches the caller's tools: a small server, alive
+                    for one call
 
 The functions here pick the provider. send() and check() go by the model's name: one starting
 with "claude:" is Claude's, everything else oMLX's. Both providers' send() return the same
@@ -14,6 +16,8 @@ oMLX's alone: a gateway asks its callers for the local server's key, whichever m
 To add one: a module here with send() returning that dict, and a line in each function below.
 """
 
+from collections.abc import Callable
+
 from orchestra.providers import claude_cli, omlx
 from orchestra.providers.claude_cli import ClaudeError
 from orchestra.providers.omlx import MissingAPIKey, ServerError, accepts_key
@@ -21,11 +25,19 @@ from orchestra.providers.omlx import MissingAPIKey, ServerError, accepts_key
 __all__ = ["ClaudeError", "MissingAPIKey", "ServerError", "accepts_key", "check", "error_response", "models", "send"]
 
 
-def send(request: dict) -> dict:
+def send(request: dict, run_tool: Callable[[dict], str] | None = None) -> dict:
     """Send one chat request to the provider its model names; return the answer as a plain dict
-    (described in omlx.send)."""
-    provider = claude_cli if claude_cli.handles(request["model"]) else omlx
-    return provider.send(request)
+    (described in omlx.send).
+
+    `run_tool` runs one of the request's tools: Claude calls them during the call
+    (claude_cli.send). The local model never does: it answers with tool_calls for the caller
+    to run afterwards, and `run_tool` isn't used.
+    """
+    if claude_cli.handles(request["model"]):
+        return claude_cli.send(request, run_tool)
+    if "web" in request:
+        raise ValueError('`web` is for Claude (a model named "claude:<model>"): a local model can\'t search the web by itself')
+    return omlx.send(request)
 
 
 def check(model: str) -> None:

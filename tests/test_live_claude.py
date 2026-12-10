@@ -65,3 +65,23 @@ def test_a_conversation_is_remembered():
         {"role": "user", "content": "What is my favourite number plus one?"}])
     assert "42" in reply.content, f"Claude's answer: {reply.content!r}"
     assert reply.ran == []  # nothing to look up
+
+
+def test_claude_uses_a_tool_the_caller_runs():
+    read = {"type": "function", "function": {"name": "read_file", "description": "Read one of the project's files, by path.",
+                                             "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}}
+    files = {"content/plan.md": "# Plan\nThe secret word is PINEAPPLE-42.\n"}
+    seen = []
+
+    def run_tool(call, parent):
+        seen.append((call["function"]["name"], parent))
+        return files.get(json.loads(call["function"]["arguments"]).get("path"), "Error: no such file")
+
+    reply = chat(app="orchestra-test", model="claude:haiku", tools=[read], run_tool=run_tool, messages=[{"role": "user", "content":
+        "Read content/plan.md and tell me the secret word. Then say which tools you have, by name."}])
+    assert "PINEAPPLE-42" in reply.content, f"Claude's answer: {reply.content!r}"
+    assert seen == [("read_file", reply.id)]
+    (ran,) = reply.ran
+    assert (ran["tool"], ran["ran_by"], ran["input"], ran["failed"]) == ("read_file", "orchestra", {"path": "content/plan.md"}, False)
+    assert "PINEAPPLE-42" in ran["result"]
+    assert "WebSearch" not in reply.content  # given tools, it doesn't get the web ones unless asked

@@ -22,6 +22,7 @@ they're kept working, not extended, until an app needs them.
 | R15 | The **chat** layer is reachable with almost no work from the app: a **gateway** (an OpenAI-compatible HTTP endpoint that records each call and forwards it to the model server), usable from any app in any language by changing its base URL, and the `chat()` function for Python apps. Both write the same records. | 🟡 `chat()` and the gateway (`orchestra gateway`, port 8001) work; always-on is ready (`launchd/install.sh`) but not installed |
 | R16 | The **agent** and **symphony** layers are used as a Python library. | ✅ agent |
 | R31 | An app can ask **Claude** in place of the local model, by naming it: `model="claude:sonnet"`. Orchestra runs the `claude` command (Claude Code) on this Mac, signed in to my Claude plan, and records the call like any other. Claude is limited to **chat and reading the web** (search, opening a page): it can change nothing. It's never a default, since the prompt leaves this Mac. | ✅ `chat()` and the gateway, conversations included; what Claude looked up is kept in the record and shown in the UI; an agent with no tools of its own can run a session on it. Not for agents with tools or symphony sessions ([build steps](#claude-build-steps-2026-12-10)) |
+| R32 | **Claude can use orchestra's tools**, so an agent with tools, and a symphony session, can run on it. Claude calls them during its call; orchestra runs each one, under the same rules as for the local model (the agent's tool list, the symphony's folders, approval, the sandbox), and records it. The agent's file decides what Claude can do: list only reading tools and it can change nothing. Web search is off for such an agent unless its file turns it on. | 🟡 step 1 of 3, on the unmerged branch `claude-symphony`: `chat(..., tools=, run_tool=)` ([build steps](#claude-with-orchestras-tools-build-steps-2026-12-10)) |
 | R17 | **Coverage:** every model call my apps make goes through orchestra (jewels, textbot, chaos). | 🟡 jewels and better-pixels (`chat()`). textbot's and chaos's own code ran through the gateway unchanged (2026-11-21); switching each is one setting (`OMLX_BASE_URL`), not done yet |
 
 ## Entry points: three layers, each usable on its own
@@ -236,6 +237,24 @@ agents and symphony sessions) can't be given to Claude this way yet.
 
 Not planned yet: orchestra's own tools for Claude (a symphony's read-only tools would be the first),
 and images.
+
+## Claude with orchestra's tools: build steps (2026-12-10)
+
+The `claude` command runs its own loop, so it can't hand a tool call back to orchestra the way the
+local model does. It can load tools from a small server, though, and call them itself. So for the
+length of one call, orchestra serves the caller's tools to the command and runs each one when asked.
+Decided 2026-12-10: reading tools first; web search a line in the agent's file, off by default; one
+model record per turn (Claude Code runs the whole turn as one call), with a `tool` record per tool run.
+
+1. ✅ **`chat()` with tools**: `chat(model="claude:<model>", tools=[...], run_tool=fn)`. Orchestra serves the
+   tools on this Mac only, behind a secret, for that one call; Claude calls them; `fn` runs each and
+   returns its result. `reply.ran` lists what ran and who ran it. `web=` says whether Claude also gets
+   its own web tools (by default: only when it's given no tools). Over the gateway, tools are still refused.
+2. ⬜ **Sessions**: the agent loop passes its tools this way, so an agent with tools, and a symphony
+   session, runs on Claude: `tool` records, the trace, and the session's page in the UI.
+3. ⬜ **Memory across turns**: what Claude read in an earlier turn is in the conversation it's shown.
+
+Not planned yet, each its own decision: an agent on Claude that writes (`write_file`), and one that runs `bash`.
 
 ## Open questions
 
