@@ -76,7 +76,9 @@ def send(request: dict) -> dict:
         content, reasoning, tool_calls ([{"id", "type", "function": {"name", "arguments"}}], or []),
         finish_reason, model (what the server says answered),
         usage ({"prompt", "completion", "cached"} tokens), server_usage (the server's own block),
-        raw (the server's whole response as JSON, exactly as it was sent: for passing on unchanged)
+        raw (the server's whole response as JSON, exactly as it was sent: for passing on unchanged),
+        ran (tools the provider ran by itself during the call: always [] here, since oMLX only
+             asks for tools and orchestra runs them; see claude_cli.py)
 
     `request` is sent exactly as given: {"model", "messages", and any of "temperature",
     "max_tokens", "tools"}.
@@ -143,6 +145,7 @@ def send(request: dict) -> dict:
         # exclude_unset: only the fields the server actually sent (checked against oMLX's wire
         # JSON: identical), not the SDK's defaults for fields it didn't
         "raw": response.model_dump(exclude_unset=True),
+        "ran": [],
     }
 
 

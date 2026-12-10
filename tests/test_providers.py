@@ -99,6 +99,7 @@ class TestSend:
             "content": "42", "reasoning": "6*7", "tool_calls": [], "finish_reason": "stop", "model": "fake-model",
             "usage": {"prompt": 20, "completion": 5, "cached": 12},
             "server_usage": answer["server_usage"], "raw": answer["raw"],
+            "ran": [],  # oMLX runs nothing itself: it asks, and orchestra runs
         }
         assert answer["server_usage"]["total_tokens"] == 25  # the server's own block, kept whole
 

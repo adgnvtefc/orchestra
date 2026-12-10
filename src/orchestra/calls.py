@@ -20,7 +20,7 @@ look like, is the provider's (providers/omlx.py).
 
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from orchestra import records
 from orchestra.providers import send
@@ -41,6 +41,10 @@ class Reply:
     # The server's whole response as JSON, exactly as sent (oMLX's extra fields included).
     # For passing on unchanged, as the gateway does. Not recorded: the record already has its content.
     raw: dict
+    # Tools the provider ran by itself during the call (Claude's web searches, say), in order:
+    # [{"tool", "input", "result", "failed"}]. Not tool_calls: those are for the caller to run.
+    # Empty for the local model, which never runs anything itself.
+    ran: list[dict] = field(default_factory=list)
 
     @property
     def message(self) -> dict:
@@ -108,6 +112,7 @@ def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float |
         usage=answer["usage"],
         seconds=_since(started),
         raw=answer["raw"],
+        ran=answer["ran"],
     )
     record["seconds"] = reply.seconds
     record["response"] = {
@@ -117,6 +122,8 @@ def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float |
         "finish_reason": reply.finish_reason,
         "model": reply.model,
     }
+    if reply.ran:  # only when there is something: a local call's record is as it always was
+        record["response"]["ran"] = reply.ran
     record["usage"] = {**reply.usage, "server": answer["server_usage"]}
     if not ephemeral:
         records.save(record)

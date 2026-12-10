@@ -13,8 +13,9 @@ Three ways this differs from oMLX, the local server:
   send() checks the tools the command says it started with, and fails if there were others.
 
   Claude runs its tools itself. With oMLX the model asks for a tool and orchestra runs it;
-  here a search happens inside the one call, and what comes back is the final answer.
-  So a request can't carry orchestra's tools.
+  here a search happens inside the one call, and what comes back is the final answer, plus
+  a list of what Claude ran on the way (the answer's "ran"). So a request can't carry
+  orchestra's tools.
 
   The command takes one prompt, not a list of messages. For now a request may hold
   system messages and one user message; a longer conversation is refused.
@@ -146,9 +147,11 @@ def _events(printed: str) -> list[dict]:
 def _answer(events: list[dict]) -> dict:
     """Turn the command's events into the plain dict send() returns.
 
-    Two of the events matter here:
+    The events that matter here:
       {"type": "system", "subtype": "init", "tools": [...], "mcp_servers": [...], "model": ...}
           what the command started with: checked against the lock-down
+      {"type": "assistant", ...} and {"type": "user", ...}
+          Claude asking for one of its tools, and that tool's result: read by _ran
       {"type": "result", "result": "the answer", "is_error": false, "stop_reason": "end_turn",
        "modelUsage": {"<model>": {"inputTokens": ..., "outputTokens": ..., ...}}, "total_cost_usd": ...}
           the final answer, and what the whole call used
@@ -177,7 +180,8 @@ def _answer(events: list[dict]) -> dict:
     return {
         "content": result.get("result"),
         "reasoning": None,  # Claude's thinking isn't printed by the command
-        "tool_calls": [],  # none for orchestra to run: Claude ran its own
+        "tool_calls": [],  # none for orchestra to run: Claude ran its own...
+        "ran": _ran(events),  # ...and this is what they were
         "finish_reason": finish_reason,
         "model": started.get("model"),  # the full name, e.g. "claude-sonnet-5-5"
         "usage": usage,
@@ -195,3 +199,28 @@ def _answer(events: list[dict]) -> dict:
                       "prompt_tokens_details": {"cached_tokens": cached}},
         },
     }
+
+
+def _ran(events: list[dict]) -> list[dict]:
+    """The tools Claude ran by itself during the call, in order:
+
+        [{"tool": "WebSearch", "input": {"query": "..."}, "result": "...", "failed": False}, ...]
+
+    Claude asking for a tool, and the tool's result, are two events, tied by an id:
+      {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_1", "name": "WebSearch", "input": {...}}]}}
+      {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "...", "is_error": false}]}}
+    `result` is None if the call ended before the tool's result arrived.
+    """
+    ran = {}  # by id, in the order Claude asked
+    for event in events:
+        if event.get("type") not in ("assistant", "user"):
+            continue
+        content = event.get("message", {}).get("content")
+        for part in content if isinstance(content, list) else []:
+            if part.get("type") == "tool_use":
+                ran[part["id"]] = {"tool": part.get("name"), "input": part.get("input"), "result": None, "failed": False}
+            elif part.get("type") == "tool_result" and part.get("tool_use_id") in ran:
+                result = part.get("content")
+                ran[part["tool_use_id"]].update(result=result if isinstance(result, str) else json.dumps(result),
+                                                failed=bool(part.get("is_error")))
+    return list(ran.values())

@@ -149,7 +149,10 @@ Before an app uses it:
 - **For now it takes system messages and one user message, text only.** `tools`, `temperature`,
   `max_tokens`, images and a longer conversation raise `orchestra.providers.claude_cli.NotSupported`
   (recorded, then raised).
-- **The record is the same.** `reply.model` is Claude's full model name.
+- **What it looked up comes back with the answer:** `reply.ran` is a list, in order, of each search and
+  each page it opened: `{"tool": "WebSearch", "input": {"query": ...}, "result": "...", "failed": False}`.
+  It's empty when Claude answered from what it knows, and always empty for the local model.
+- **The record is the same,** plus that list (`response.ran`). `reply.model` is Claude's full model name.
 
 ## 4. What `metadata` is for
 

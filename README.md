@@ -278,8 +278,11 @@ reply = chat(app="jewels", model="claude:sonnet", messages=[
 - **For now:** system messages and one user message, text only. `tools`, `temperature`, `max_tokens`,
   images and a longer conversation are refused with `orchestra.providers.claude_cli.NotSupported`.
   Agents and symphony sessions still use the local model.
-- The record is the same as any call's. `usage` counts tokens the same way, and `usage.server` holds
-  Claude Code's own account, including what the call would cost at list price (`total_cost_usd`).
+- **What it looked up is kept:** `reply.ran` lists each search and each page it opened, in order, as
+  `{"tool", "input", "result", "failed"}`. The record holds the same list (`response.ran`), and the UI's
+  page for the call shows it before the answer.
+- The rest of the record is the same as any call's. `usage` counts tokens the same way, and `usage.server`
+  holds Claude Code's own account, including what the call would cost at list price (`total_cost_usd`).
 
 ## The gateway: recorded calls from any app, in any language
 
@@ -409,7 +412,6 @@ always comes from the folder the session was created in).
   command ignored those switches, the call would already have run by the time orchestra refused its answer.
 - **What Claude reads on the web can steer it.** It can't change anything on this Mac, but a page it opens
   could talk it into opening another address with part of the prompt in it. Don't send it secrets.
-- **What Claude searched for isn't in the record yet**, only its final answer and the token counts.
 - **The `claude` command's sign-in is separate from the desktop app's,** and it can expire: a call then
   fails with the command's own message (`claude auth login`). An always-on program needs
   `claude setup-token` and `CLAUDE_CODE_OAUTH_TOKEN` in its environment.

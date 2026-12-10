@@ -30,6 +30,16 @@ def result(text="4", **changes):
     }
 
 
+def asks(id, tool, **given):
+    """Claude asking for one of its own tools."""
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": tool, "input": given}]}}
+
+
+def gets(id, content, failed=False):
+    """That tool's result, as the command reports it back to Claude."""
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": content, "is_error": failed}]}}
+
+
 def printed(*events) -> str:
     return "\n".join(json.dumps(event) for event in events) + "\n"
 
@@ -185,6 +195,49 @@ class TestAnswer:
         assert claude_cli.send(ASK)["content"] == "4"
 
 
+class TestRan:
+    """What Claude ran by itself during the call: its searches and the pages it opened."""
+
+    def test_nothing_ran(self, claude):
+        assert claude_cli.send(ASK)["ran"] == []
+
+    def test_each_tool_with_what_it_was_given_and_got_back_in_order(self, claude):
+        claude(started(),
+               asks("t1", "WebSearch", query="newest python"), gets("t1", "Links: python.org"),
+               asks("t2", "WebFetch", url="https://python.org", prompt="Which version?"), gets("t2", "3.15"),
+               result("3.15"))
+        answer = claude_cli.send(ASK)
+        assert answer["ran"] == [
+            {"tool": "WebSearch", "input": {"query": "newest python"}, "result": "Links: python.org", "failed": False},
+            {"tool": "WebFetch", "input": {"url": "https://python.org", "prompt": "Which version?"}, "result": "3.15", "failed": False}]
+        assert answer["tool_calls"] == []  # they aren't for orchestra to run
+
+    def test_two_asked_for_at_once(self, claude):
+        both = {"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Looking both up."},
+            {"type": "tool_use", "id": "t1", "name": "WebSearch", "input": {"query": "a"}},
+            {"type": "tool_use", "id": "t2", "name": "WebSearch", "input": {"query": "b"}}]}}
+        claude(started(), both, gets("t2", "about b"), gets("t1", "about a"), result())
+        assert [(ran["input"]["query"], ran["result"]) for ran in claude_cli.send(ASK)["ran"]] == [("a", "about a"), ("b", "about b")]
+
+    def test_a_tool_that_failed(self, claude):
+        claude(started(), asks("t1", "WebFetch", url="https://nowhere.invalid"), gets("t1", "Could not resolve host", failed=True), result())
+        assert claude_cli.send(ASK)["ran"] == [
+            {"tool": "WebFetch", "input": {"url": "https://nowhere.invalid"}, "result": "Could not resolve host", "failed": True}]
+
+    def test_a_result_that_never_arrived(self, claude):
+        claude(started(), asks("t1", "WebSearch", query="a"), result())
+        assert claude_cli.send(ASK)["ran"] == [{"tool": "WebSearch", "input": {"query": "a"}, "result": None, "failed": False}]
+
+    def test_a_result_in_parts_is_kept_as_json(self, claude):
+        claude(started(), asks("t1", "WebSearch", query="a"), gets("t1", [{"type": "text", "text": "found"}]), result())
+        assert claude_cli.send(ASK)["ran"][0]["result"] == '[{"type": "text", "text": "found"}]'
+
+    def test_a_result_for_something_never_asked_is_ignored(self, claude):
+        claude(started(), gets("t9", "stray"), {"type": "user", "message": {"content": "plain text"}}, result())
+        assert claude_cli.send(ASK)["ran"] == []
+
+
 class TestFailures:
     def test_an_error_the_command_reports(self, claude):
         claude(started(), result("Failed to authenticate: run `claude auth login`", is_error=True))
@@ -288,6 +341,20 @@ class TestChat:
         assert record["response"]["content"] == "4" and record["response"]["model"] == "claude-sonnet-5-5"
         assert record["usage"]["prompt"] == 140 and record["usage"]["server"]["total_cost_usd"] == 0.01
         assert record["metadata"] == {"why": "test"}
+
+    def test_what_claude_ran_is_on_the_reply_and_in_the_record(self, claude):
+        claude(started(), asks("t1", "WebSearch", query="newest python"), gets("t1", "Links: python.org"), result("3.15"))
+        answer = chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"])
+        ran = [{"tool": "WebSearch", "input": {"query": "newest python"}, "result": "Links: python.org", "failed": False}]
+        assert answer.ran == ran and answer.tool_calls == []
+        (record,) = records.read("orchestra-test")
+        assert record["response"]["ran"] == ran
+        assert [r["kind"] for r in records.read("orchestra-test")] == ["chat"]  # orchestra ran nothing, so no "tool" records
+
+    def test_a_call_that_ran_nothing_has_no_such_key(self, claude):
+        chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"])
+        (record,) = records.read("orchestra-test")
+        assert "ran" not in record["response"]
 
     def test_a_refused_request_is_recorded_with_its_error(self, claude):
         with pytest.raises(NotSupported):

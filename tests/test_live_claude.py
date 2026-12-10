@@ -45,3 +45,13 @@ def test_claude_can_change_nothing(tmp_path):
         "Then list every tool you have, by name, one per line."}])
     assert not target.exists()
     assert "WebSearch" in reply.content and "WebFetch" in reply.content
+
+
+def test_what_claude_looked_up_is_recorded():
+    reply = chat(app="orchestra-test", model="claude:haiku", messages=[{"role": "user", "content":
+        "Open https://example.com with your web tool and tell me the page's main heading."}])
+    assert "example domain" in reply.content.lower(), f"Claude's answer: {reply.content!r}"
+    (opened,) = [ran for ran in reply.ran if ran["tool"] == "WebFetch"]
+    assert "example.com" in opened["input"]["url"] and opened["result"] and not opened["failed"]
+    (record,) = records.read("orchestra-test")
+    assert record["response"]["ran"] == reply.ran

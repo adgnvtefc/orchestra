@@ -21,7 +21,7 @@ they're kept working, not extended, until an app needs them.
 |---|---|---|
 | R15 | The **chat** layer is reachable with almost no work from the app: a **gateway** (an OpenAI-compatible HTTP endpoint that records each call and forwards it to the model server), usable from any app in any language by changing its base URL, and the `chat()` function for Python apps. Both write the same records. | 🟡 `chat()` and the gateway (`orchestra gateway`, port 8001) work; always-on is ready (`launchd/install.sh`) but not installed |
 | R16 | The **agent** and **symphony** layers are used as a Python library. | ✅ agent |
-| R31 | An app can ask **Claude** in place of the local model, by naming it: `model="claude:sonnet"`. Orchestra runs the `claude` command (Claude Code) on this Mac, signed in to my Claude plan, and records the call like any other. Claude is limited to **chat and reading the web** (search, opening a page): it can change nothing. It's never a default, since the prompt leaves this Mac. | 🟡 step 1 of 4: one plain call through `chat()`, on the unmerged branch `claude-provider` ([build steps](#claude-build-steps-2026-12-10)) |
+| R31 | An app can ask **Claude** in place of the local model, by naming it: `model="claude:sonnet"`. Orchestra runs the `claude` command (Claude Code) on this Mac, signed in to my Claude plan, and records the call like any other. Claude is limited to **chat and reading the web** (search, opening a page): it can change nothing. It's never a default, since the prompt leaves this Mac. | 🟡 steps 1 and 2 of 4: one plain call through `chat()`, with what Claude looked up kept in its record and shown in the UI; on the unmerged branch `claude-provider` ([build steps](#claude-build-steps-2026-12-10)) |
 | R17 | **Coverage:** every model call my apps make goes through orchestra (jewels, textbot, chaos). | 🟡 jewels and better-pixels (`chat()`). textbot's and chaos's own code ran through the gateway unchanged (2026-11-21); switching each is one setting (`OMLX_BASE_URL`), not done yet |
 
 ## Entry points: three layers, each usable on its own
@@ -223,7 +223,9 @@ agents and symphony sessions) can't be given to Claude this way yet.
 1. ✅ **One plain call**: `chat(model="claude:<model>")` with system messages and one user message.
    Locked down (only web search and opening a page exist; none of this Mac's Claude Code setup is
    loaded; an empty temporary folder), checked after every call, recorded like any call.
-2. ⬜ **What Claude looked up**: each search and page it opened, kept in the record and shown in the UI.
+2. ✅ **What Claude looked up**: each search and page it opened, with what it got back, is on the reply
+   (`reply.ran`), in the record (`response.ran`) and on the call's page in the UI, before the answer.
+   They aren't `tool` records: orchestra didn't run them.
 3. ⬜ **Conversations**: earlier turns folded into the prompt, so a session without tools can run on Claude.
 4. ⬜ **The gateway**: Claude models in its model list, and a refused request answered as a 400.
 

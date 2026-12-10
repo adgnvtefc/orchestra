@@ -7,6 +7,9 @@ the same envelope; what's left depends on its kind:
              except that an image sent inside it (a "data:" URL) is replaced by a line saying
              what it was, "[image/jpeg, 48 KB, not kept]", unless the caller asked to keep it
              (without_images): photos people upload don't belong in a log.
+             The response holds `ran` only when the provider ran tools by itself during the
+             call (Claude's web searches: providers/claude_cli.py), as [{"tool", "input",
+             "result", "failed"}]. They have no "tool" records: orchestra didn't run them.
     "tool"   a tool run (agent._run_tool): tool_call_id, approval (policy.Approval, or null
              if it never got that far), result. Its parent is the chat record that asked
              for it, which holds the tool's name and arguments.

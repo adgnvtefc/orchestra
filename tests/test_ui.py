@@ -142,6 +142,23 @@ class TestOneCall:
         assert "(metadata)</h2><div class=block><pre>{\n  &quot;job&quot;: &quot;3f2a&quot;\n}</pre>" in page
         assert "<summary>As stored</summary>" in page and "&quot;outcome&quot;" not in page  # the record itself, nothing added
 
+    def test_what_the_model_ran_by_itself_is_shown_before_the_answer(self, url):
+        # Claude's own web searches (providers/claude_cli.py): inside the one call, not tool records.
+        long = "x" * 1300
+        record = chat_record(request=asking("Newest Python?"), response={"content": "3.15", "finish_reason": "stop", "ran": [
+            {"tool": "WebSearch", "input": {"query": "newest <python>"}, "result": "Links: python.org", "failed": False},
+            {"tool": "WebFetch", "input": {"url": "https://python.org"}, "result": long, "failed": False},
+            {"tool": "WebFetch", "input": {"url": "https://nowhere.invalid"}, "result": "Could not resolve host", "failed": True},
+            {"tool": "WebSearch", "input": {"query": "cut short"}, "result": None, "failed": False}]})
+        _, _, page = get(url, f"/jewels/calls/{record['id']}")
+        assert ("<div class=\"block\"><span class=label>ran by the model itself · WebSearch</span>"
+                "<pre>{\n  &quot;query&quot;: &quot;newest &lt;python&gt;&quot;\n}</pre>"
+                "<span class=label>result</span><pre class=words>Links: python.org</pre></div>") in page
+        assert f"<details><summary>result (1,300 characters)</summary><pre class=words>{long}</pre></details>" in page  # folded shut
+        assert '<div class="block bad"><span class=label>ran by the model itself · WebFetch · failed</span>' in page
+        assert "<span class=label>no result</span>" in page
+        assert page.index("ran by the model itself") < page.index("<span class=label>answer</span>")
+
     def test_a_call_of_a_session_outside_any_symphony_links_to_it(self, url):
         record = chat_record(session="s1")
         assert 'Session <b><a href="/jewels/sessions/s1"><u>s1</u></a></b>' in get(url, f"/jewels/calls/{record['id']}")[2]

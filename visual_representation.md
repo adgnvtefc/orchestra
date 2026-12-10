@@ -679,8 +679,8 @@ sequenceDiagram
     Anthropic-->>Cmd: the answer (after any searches, run by Claude Code itself)
     Cmd-->>Cli: one JSON object per line:<br/>what it started with, each step, the result
     Note over Cli: check what it started with.<br/>Anything beyond the two tools:<br/>fail, and throw the answer away
-    Cli-->>Chat: the same plain dict as oMLX's
-    Note over Chat: recorded like any call
+    Cli-->>Chat: the same plain dict as oMLX's,<br/>plus what Claude ran on the way (ran)
+    Note over Chat: recorded like any call,<br/>with response.ran
     Chat-->>App: Reply
 ```
 
@@ -694,11 +694,15 @@ sequenceDiagram
 - **Claude runs its own tools.** With the local model, the model asks for a tool and orchestra runs it
   (section 2). Here a search happens inside the one call. So a Claude call can't carry orchestra's tools,
   and agents and symphony sessions still use the local model.
+- **What Claude looked up is kept.** Each search and each page it opened, with what it was given and what
+  it got back, is on the reply (`reply.ran`) and in the record (`response.ran`), in order. The UI's call
+  page shows them before the answer. They're part of the one `chat` record, not `tool` records: those are
+  for tools orchestra ran. A local call's record has no `ran`.
 - **The sign-in is the command's own** (`claude auth login`, done once in a terminal). Orchestra holds no
   key for Claude. The command is started without the variables Claude Code sets for its own sessions,
   and without `ANTHROPIC_API_KEY`, so a call is never billed to a key by surprise.
-- **Not built yet** (requirements, "Claude build steps"): what Claude searched for isn't in the record,
-  a request with more than one turn is refused, and the gateway's model list doesn't include Claude.
+- **Not built yet** (requirements, "Claude build steps"): a request with more than one turn is refused,
+  and the gateway's model list doesn't include Claude.
 
 ---
 
@@ -714,4 +718,4 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.
 - **Context management:** compaction when the conversation nears the 32k window.
-- **Claude, the rest** (section 15): its searches in the record, conversations, the gateway's model list; later, orchestra's own read-only tools for it.
+- **Claude, the rest** (section 15): conversations, the gateway's model list; later, orchestra's own read-only tools for it.

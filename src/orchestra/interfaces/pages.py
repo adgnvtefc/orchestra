@@ -180,6 +180,8 @@ def _came_back(record: dict) -> str:
     if response.get("reasoning"):
         blocks.append(f"<details class=block><summary>thinking ({len(response['reasoning']):,} characters)</summary>"
                       f"<pre class=words>{e(response['reasoning'])}</pre></details>")
+    for ran in response.get("ran") or []:  # before the answer: that's the order they happened in
+        blocks.append(_ran_itself(ran))
     if response.get("content"):
         blocks.append(f"<div class=block><span class=label>answer</span><pre class=words>{e(response['content'])}</pre></div>")
     for asked in response.get("tool_calls") or []:
@@ -187,6 +189,19 @@ def _came_back(record: dict) -> str:
                       f"<pre>{e(_arguments(asked['function']['arguments']))}</pre></div>")
     why = response.get("finish_reason")
     return f"<h2>What came back{' (finished: ' + e(why) + ')' if why else ''}</h2>" + "".join(blocks)
+
+
+def _ran_itself(ran: dict) -> str:
+    """One tool the provider ran by itself inside a model call (a web search by Claude): what
+    it was given and what it got back, the result folded shut when long."""
+    result = ran.get("result") or ""
+    if len(result) > MAX_RESULT:
+        shown = f"<details><summary>result ({len(result):,} characters)</summary><pre class=words>{e(result)}</pre></details>"
+    else:
+        shown = f"<span class=label>result</span><pre class=words>{e(result)}</pre>" if result else "<span class=label>no result</span>"
+    failed = " · failed" if ran.get("failed") else ""
+    return (f'<div class="block{" bad" if failed else ""}"><span class=label>ran by the model itself · {e(str(ran.get("tool")))}{failed}</span>'
+            f"<pre>{e(_json(ran.get('input')))}</pre>{shown}</div>")
 
 
 def _tool_run(app: str, record: dict, parent: dict | None) -> str:
