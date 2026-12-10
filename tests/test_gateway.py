@@ -13,6 +13,7 @@ import pytest
 
 from orchestra.interfaces import gateway
 from tests.fakes import INCOMPLETE_TOOL_CALL, FakeClient, call, failed, reply, use_model
+from tests.test_claude_cli import asks, claude, gets, result, script, started  # noqa: F401 (claude is a fixture)
 from tests.test_records import read_log
 
 KEY = FakeClient.api_key
@@ -355,3 +356,70 @@ class TestModels:
 
         monkeypatch.setattr(gateway, "accepts_key", missing)
         assert get(url, "/textbot/v1/models")[0] == 500
+
+
+class TestClaude:
+    """A model named "claude:<model>" through the gateway: answered by the `claude` command
+    (scripted here), recorded like any call, and returned in the shape an OpenAI client expects."""
+
+    BODY = {"model": "claude:sonnet", "messages": MESSAGES}
+
+    def test_a_call_is_answered_and_recorded(self, serve, claude, orchestra_dir):
+        url, fake = serve()
+        claude(started(), asks("t1", "WebSearch", query="6 times 7"), gets("t1", "42"), result("42"))
+        status, headers, body = post(url, body=self.BODY)
+        assert status == 200 and body["object"] == "chat.completion"
+        assert body["choices"] == [{"index": 0, "message": {"role": "assistant", "content": "42"}, "finish_reason": "stop"}]
+        assert body["model"] == "claude-sonnet-5-5" and body["usage"]["prompt_tokens"] == 140
+        (record,) = read_log(orchestra_dir, "textbot")
+        assert headers["X-Orchestra-Record"] == record["id"]
+        assert record["request"] == self.BODY
+        assert record["response"]["ran"] == [{"tool": "WebSearch", "input": {"query": "6 times 7"}, "result": "42", "failed": False}]
+        assert fake.requests == []  # the local model was never asked
+
+    def test_an_openai_client_reads_the_answer(self, serve, claude):
+        url, _ = serve()
+        client = openai.OpenAI(base_url=url + "/textbot/v1", api_key=KEY, max_retries=0)
+        answer = client.chat.completions.create(model="claude:sonnet", messages=MESSAGES)
+        assert answer.choices[0].message.content == "4" and answer.choices[0].finish_reason == "stop"
+        assert answer.usage.total_tokens == 145
+
+    def test_what_claude_cant_take_is_a_400_and_recorded(self, serve, claude, orchestra_dir):
+        url, _ = serve()
+        status, _, body = post(url, body={**self.BODY, "temperature": 0.2})
+        assert status == 400 and body["error"]["type"] == "invalid_request_error"
+        assert "`temperature`" in body["error"]["message"]
+        (record,) = read_log(orchestra_dir, "textbot")
+        assert record["error"].startswith("NotSupported:")
+        assert claude.calls == []
+
+    def test_the_command_failing_is_a_502(self, serve, claude):
+        url, _ = serve()
+        claude(started(), result("Failed to authenticate: run `claude auth login`", is_error=True))
+        status, _, body = post(url, body=self.BODY)
+        assert status == 502 and body["error"] == {"message": "Failed to authenticate: run `claude auth login`", "type": "claude_error"}
+
+    def test_the_gateway_still_asks_for_the_local_servers_key(self, serve, claude):
+        url, _ = serve()
+        assert post(url, body=self.BODY, key="wrong")[0] == 401
+        assert claude.calls == []
+
+    def test_ephemeral_keeps_nothing(self, serve, claude, orchestra_dir):
+        url, _ = serve()
+        status, headers, body = post(url, path="/textbot/ephemeral/v1/chat/completions", body=self.BODY)
+        assert status == 200 and body["choices"][0]["message"]["content"] == "4"
+        assert "X-Orchestra-Record" not in headers and not orchestra_dir.exists()
+
+    def test_the_model_list_adds_claudes_when_the_command_is_installed(self, serve, tmp_path, monkeypatch):
+        url, _ = serve()
+        script(tmp_path, monkeypatch, "exit 0\n")
+        status, body = get(url, "/textbot/v1/models")
+        assert status == 200 and body["object"] == "list"
+        assert [m["id"] for m in body["data"]] == ["fake-model", "claude:haiku", "claude:sonnet", "claude:opus", "claude:fable"]
+        assert body["data"][1] == {"id": "claude:haiku", "object": "model", "owned_by": "anthropic"}
+        client = openai.OpenAI(base_url=url + "/chaos/v1", api_key=KEY, max_retries=0)
+        assert "claude:sonnet" in [m.id for m in client.models.list().data]
+
+    def test_the_model_list_leaves_them_out_when_it_isnt(self, serve):
+        url, _ = serve()  # conftest: no command
+        assert [m["id"] for m in get(url, "/textbot/v1/models")[1]["data"]] == ["fake-model"]

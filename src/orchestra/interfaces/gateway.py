@@ -2,8 +2,9 @@
 
     POST /<app>/v1/chat/completions             one model call: chat(app=<app>, ...), recorded under <app>
     POST /<app>/ephemeral/v1/chat/completions   the same, recorded nowhere (R5): not even a log line
-    GET  /<app>/v1/models                       the model server's list of models, passed on (not a call:
-                                                nothing to record); clients like chaos check it first
+    GET  /<app>/v1/models                       the models on offer: the model server's own list, then
+                                                Claude's (not a call: nothing to record); clients like
+                                                chaos check it first
     GET  /health                                "ok" (for monitor-hub)
 
 An app uses the gateway exactly like the model server, with one change, its base URL:
@@ -11,7 +12,9 @@ An app uses the gateway exactly like the model server, with one change, its base
     OpenAI(base_url="http://127.0.0.1:8001/textbot/v1", api_key=<the model server's key>)
 
 The request is an OpenAI chat-completions body; the response is the model server's own,
-unchanged (Reply.raw), with the call's record id in the X-Orchestra-Record header.
+unchanged (Reply.raw), with the call's record id in the X-Orchestra-Record header. A model
+named "claude:<model>" is answered by Claude instead (providers/claude_cli.py), in the same
+shape; what Claude looked up is in the record, not in the response.
 
 This module only speaks HTTP. Making the call and recording it is chat()'s job; checking
 the key and turning a failed call into an HTTP error is the provider's, the only code that

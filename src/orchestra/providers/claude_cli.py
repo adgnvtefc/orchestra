@@ -35,6 +35,9 @@ import time
 PREFIX = "claude:"  # "claude:sonnet": the part after it is the command's --model
 COMMAND = "claude"  # found on PATH. Tests point this at a script
 TOOLS = ("WebSearch", "WebFetch")  # the only tools Claude starts with: both only read the web
+# The models a gateway lists (models()). Not a limit: whatever follows "claude:" is passed to the
+# command, which knows these short names and full model names too.
+LISTED = ("haiku", "sonnet", "opus", "fable")
 TIMEOUT = 600  # seconds one call may take, the same as oMLX's
 
 # Environment variables that are passed on to the command although they start with CLAUDE
@@ -265,3 +268,21 @@ def _ran(events: list[dict]) -> list[dict]:
                 ran[part["tool_use_id"]].update(result=result if isinstance(result, str) else json.dumps(result),
                                                 failed=bool(part.get("is_error")))
     return list(ran.values())
+
+
+def models() -> list[dict]:
+    """Claude's models as entries for a gateway's model list, in the OpenAI shape:
+    [{"id": "claude:sonnet", "object": "model", "owned_by": "anthropic"}, ...].
+    None if the command isn't installed: then no Claude call could work."""
+    if shutil.which(COMMAND) is None:
+        return []
+    return [{"id": PREFIX + name, "object": "model", "owned_by": "anthropic"} for name in LISTED]
+
+
+def error_response(error: ClaudeError) -> tuple[int, dict]:
+    """A failed send() as (HTTP status, error object), for a gateway to pass on. A request Claude
+    can't take is the caller's to fix (400); anything else is the command failing behind the
+    gateway (502, the usual status for that)."""
+    if isinstance(error, NotSupported):
+        return 400, {"message": str(error), "type": "invalid_request_error"}
+    return 502, {"message": str(error), "type": "claude_error"}

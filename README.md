@@ -280,6 +280,9 @@ reply = chat(app="jewels", model="claude:sonnet", messages=[
 - **A conversation works:** earlier user and assistant messages are written into the prompt, in order.
 - **An agent with no tools can run on it** (`model: claude:sonnet`, `temperature: null`, `tools: []` in
   its file). Agents with tools, and symphony sessions, still need the local model.
+- **The gateway takes it too:** `"model": "claude:sonnet"` in the body. Its model list includes
+  `claude:haiku`, `claude:sonnet`, `claude:opus` and `claude:fable`. An OpenAI client that sends
+  `temperature` or `max_tokens` by default gets a 400 saying so: leave them out for Claude.
 - **What it looked up is kept:** `reply.ran` lists each search and each page it opened, in order, as
   `{"tool", "input", "result", "failed"}`. The record holds the same list (`response.ran`), and the UI's
   page for the call shows it before the answer.

@@ -152,6 +152,11 @@ Before an app uses it:
   a user message, as with the local model. Orchestra writes the earlier turns into one prompt for Claude.
 - **Sessions:** an agent whose file says `model: claude:sonnet`, `temperature: null` and `tools: []` runs
   on Claude. An agent with tools can't, and neither can a symphony session.
+- **Through the gateway:** the same, with `"model": "claude:sonnet"` in the body; the answer comes back in
+  the usual OpenAI shape, and `GET /<app>/v1/models` lists `claude:haiku`, `claude:sonnet`, `claude:opus`
+  and `claude:fable`. Don't send `temperature` or `max_tokens` (a 400 says which). What Claude looked up
+  is in the record (`X-Orchestra-Record` gives its id), not in the HTTP answer. The key is still the
+  local server's.
 - **What it looked up comes back with the answer:** `reply.ran` is a list, in order, of each search and
   each page it opened: `{"tool": "WebSearch", "input": {"query": ...}, "result": "...", "failed": False}`.
   It's empty when Claude answered from what it knows, and always empty for the local model.

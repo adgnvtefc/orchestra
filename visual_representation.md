@@ -711,7 +711,11 @@ sequenceDiagram
   `tools: []` works, and is saved and resumable. Starting it checks that the `claude` command is
   installed (`providers.check`), where a local agent's start checks the local server's key. An agent with
   tools, or any symphony session (it always has the symphony's tools), is refused at its first call.
-- **Not built yet** (requirements, "Claude build steps"): the gateway's model list doesn't include Claude.
+- **Through the gateway too.** The gateway calls `chat()`, so a `claude:<model>` request over HTTP works
+  the same and is answered in the shape an OpenAI client expects. Its model list is the local server's,
+  then Claude's when the command is installed. A request Claude can't take is a 400; the command failing
+  is a 502. The gateway asks for the local server's key whichever model is wanted.
+- **Not built:** orchestra's own tools for Claude (so no agents with tools, no symphony sessions), and images.
 
 ---
 
@@ -727,4 +731,4 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.
 - **Context management:** compaction when the conversation nears the 32k window.
-- **Claude, the rest** (section 15): the gateway's model list; later, orchestra's own read-only tools for it.
+- **Claude with orchestra's tools** (section 15): its own read-only tools for it (a symphony's, first), so symphony sessions can run on it; images.
