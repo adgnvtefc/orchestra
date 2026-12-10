@@ -149,7 +149,8 @@ class TestOneCall:
             {"tool": "WebSearch", "input": {"query": "newest <python>"}, "result": "Links: python.org", "failed": False},
             {"tool": "WebFetch", "input": {"url": "https://python.org"}, "result": long, "failed": False},
             {"tool": "WebFetch", "input": {"url": "https://nowhere.invalid"}, "result": "Could not resolve host", "failed": True},
-            {"tool": "WebSearch", "input": {"query": "cut short"}, "result": None, "failed": False}]})
+            {"tool": "WebSearch", "input": {"query": "cut short"}, "result": None, "failed": False},
+            {"id": "t5", "tool": "read_file", "ran_by": "orchestra", "input": {"path": "content/plan.md"}, "result": "Blue.", "failed": False}]})
         _, _, page = get(url, f"/jewels/calls/{record['id']}")
         assert ("<div class=\"block\"><span class=label>ran by the model itself · WebSearch</span>"
                 "<pre>{\n  &quot;query&quot;: &quot;newest &lt;python&gt;&quot;\n}</pre>"
@@ -158,6 +159,7 @@ class TestOneCall:
         assert '<div class="block bad"><span class=label>ran by the model itself · WebFetch · failed</span>' in page
         assert "<span class=label>no result</span>" in page
         assert page.index("ran by the model itself") < page.index("<span class=label>answer</span>")
+        assert '<span class=label>run by orchestra, during the call · read_file</span>' in page  # one of the caller's tools
 
     def test_a_call_of_a_session_outside_any_symphony_links_to_it(self, url):
         record = chat_record(session="s1")
@@ -243,6 +245,30 @@ class TestSessions:
         page = get(url, "/shop/sessions")[2]
         assert [row.split("/shop/sessions/")[1][:10] for row in page.split("<tr>")[2:]] == ["2026-11-22", "2026-11-21", "2026-11-20"]
         assert "(no turns)" in page and "not-a-session" not in page
+
+    def test_a_turn_on_claude_shows_its_tool_runs_then_what_it_said(self, url, orchestra_dir):
+        # Claude calls orchestra's tools during its one model call: the trace lists them first.
+        session = "2026-12-10T10-00-00_reader_1111"
+        folder = orchestra_dir / "shop" / "sessions" / session
+        folder.mkdir(parents=True)
+        (folder / "session.json").write_text(json.dumps({"id": session, "agent": "reader", "created": "2026-12-10T10:00:00"}))
+        model = chat_record(app="shop", session=session, request=asking("What does the plan say?"), response={
+            "content": "Paint it blue.", "finish_reason": "stop", "tool_calls": [], "ran": [
+                {"id": "t1", "tool": "read_file", "ran_by": "orchestra", "input": {"path": "content/plan.md"}, "result": "Step 1: blue.", "failed": False},
+                {"id": "t2", "tool": "WebSearch", "ran_by": "claude", "input": {"query": "blue paint"}, "result": "Links: paint.example", "failed": False}]})
+        tool = {**records.start("tool", app="shop", session=session, parent=model["id"]), "seconds": 0.01,
+                "tool_call_id": "t1", "approval": "auto-allow", "result": "Step 1: blue."}
+        records.save(tool)
+        (folder / "trace.jsonl").write_text("".join(json.dumps(event) + "\n" for event in [
+            {"event": "turn_start", "turn": 1, "task": "What does the plan say?", "time": "2026-12-10T10:00:00"},
+            {"event": "tool_run", "step": 1, "record": tool["id"]}, {"event": "model_call", "step": 1, "record": model["id"]},
+            {"event": "turn_end", "turn": 1, "outcome": "answered"}]))
+        page = get(url, f"/shop/sessions/{session}")[2]
+        assert "<span class=label>read_file · auto-allow · " in page and "&quot;path&quot;: &quot;content/plan.md&quot;" in page  # found in the model call's `ran`
+        assert "<span class=label>result</span><pre>Step 1: blue.</pre>" in page
+        assert page.index("read_file · auto-allow") < page.index("<pre class=words>Paint it blue.</pre>")
+        assert "<span class=label>ran by the model itself · WebSearch</span>" in page  # no step of its own, so inside the model's block
+        assert "run by orchestra, during the call" not in page  # the tool run is already its own step
 
     def test_an_app_with_only_calls(self, url, logged):
         assert "No sessions. This app has only made single calls so far." in get(url, "/jewels/sessions")[2]

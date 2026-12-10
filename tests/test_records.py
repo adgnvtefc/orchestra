@@ -226,6 +226,15 @@ class TestAskedAndOutcome:
         assert records.tool_call(tool, None) is None
         assert records.tool_call(tool, chat_record(error="x", response=None)) is None
 
+    def test_tool_call_is_found_among_what_ran_during_a_claude_call(self):
+        # Claude calls its tools during the model call: the parent lists them in `ran`, not tool_calls.
+        parent = chat_record(response={"finish_reason": "stop", "tool_calls": [], "ran": [
+            {"id": "t1", "tool": "WebSearch", "ran_by": "claude", "input": {"query": "x"}, "result": "y", "failed": False},
+            {"id": "t2", "tool": "read_file", "ran_by": "orchestra", "input": {"path": "a"}, "result": "A", "failed": False}]})
+        tool = {**records.start("tool", app="jewels", parent=parent["id"]), "tool_call_id": "t2"}
+        assert records.tool_call(tool, parent) == {"name": "read_file", "arguments": '{"path": "a"}'}
+        assert records.tool_call({**tool, "tool_call_id": "t9"}, parent) is None
+
 
 PHOTO = "data:image/jpeg;base64," + "A" * 65536  # 65,536 base64 characters are 49,152 bytes: 48 KB
 

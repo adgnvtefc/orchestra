@@ -282,8 +282,10 @@ reply = chat(app="jewels", model="claude:sonnet", messages=[
   of `reply.tool_calls`; `parent` is this call's record id). Given tools, Claude doesn't get web search
   too unless you say `web=True`. Without `run_tool`, `tools` is refused.
 - **A conversation works:** earlier user and assistant messages are written into the prompt, in order.
-- **An agent with no tools can run on it** (`model: claude:sonnet`, `temperature: null`, `tools: []` in
-  its file). Agents with tools, and symphony sessions, still need the local model.
+- **An agent can run on it,** in a symphony too: `model: claude:sonnet` and `temperature: null` in its
+  file. Claude calls the agent's tools and orchestra runs them, under the same rules as for the local
+  model, so the file's `tools:` list is what Claude can do: list only `read_file` and `open_link` and it
+  can change nothing. `web: true` adds web search. A symphony can mix agents on Claude and on the local model.
 - **The gateway takes it too:** `"model": "claude:sonnet"` in the body. Its model list includes
   `claude:haiku`, `claude:sonnet`, `claude:opus` and `claude:fable`. An OpenAI client that sends
   `temperature` or `max_tokens` by default gets a 400 saying so: leave them out for Claude.
@@ -413,6 +415,14 @@ key raises `orchestra.providers.MissingAPIKey`, an ordinary exception your progr
 always comes from the folder the session was created in).
 
 ## Exceptions and flags
+
+- **An agent on Claude isn't stopped by `max_steps`:** its whole turn is one model call, and Claude Code
+  decides how many tools to call inside it. The 600-second limit on the call is the only stop.
+- **In its next turn, an agent on Claude doesn't see what it read before,** only what it answered: it reads
+  the file again if it needs it.
+- **Writing and `bash` for an agent on Claude are untested with the real model.** The rules are the same
+  code as for a local agent, and the tests cover a write, but so far only reading has been run for real.
+  A tool that waits for a person's approval holds Claude's call open while it waits.
 
 - **While Claude uses your tools, they're reachable on this Mac:** for the length of that one call a
   small server listens on `127.0.0.1`. Every request needs a secret made for that call, kept in a

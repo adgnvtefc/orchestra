@@ -166,8 +166,12 @@ Before an app uses it:
   `run_tool`, and through the gateway, `tools` is refused.
 - **A conversation works:** send system messages, then user and assistant messages in turn, ending with
   a user message, as with the local model. Orchestra writes the earlier turns into one prompt for Claude.
-- **Sessions:** an agent whose file says `model: claude:sonnet`, `temperature: null` and `tools: []` runs
-  on Claude. An agent with tools can't, and neither can a symphony session.
+- **Sessions and symphonies:** an agent whose file says `model: claude:sonnet` and `temperature: null`
+  runs on Claude, with its tools: Claude calls them, orchestra runs and records them, and the same rules
+  apply (the file's `tools:` list, the symphony's folders, approval). Add `web: true` to the file for web
+  search. One symphony can have agents on Claude and agents on the local model. For now, give an agent on
+  Claude reading tools only (`read_file`, `open_link`): what's in a symphony's `content/` that it reads
+  leaves this Mac.
 - **Through the gateway:** the same, with `"model": "claude:sonnet"` in the body; the answer comes back in
   the usual OpenAI shape, and `GET /<app>/v1/models` lists `claude:haiku`, `claude:sonnet`, `claude:opus`
   and `claude:fable`. Don't send `temperature` or `max_tokens` (a 400 says which). What Claude looked up

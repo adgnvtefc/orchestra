@@ -7,12 +7,15 @@ the same envelope; what's left depends on its kind:
              except that an image sent inside it (a "data:" URL) is replaced by a line saying
              what it was, "[image/jpeg, 48 KB, not kept]", unless the caller asked to keep it
              (without_images): photos people upload don't belong in a log.
-             The response holds `ran` only when the provider ran tools by itself during the
-             call (Claude's web searches: providers/claude_cli.py), as [{"tool", "input",
-             "result", "failed"}]. They have no "tool" records: orchestra didn't run them.
+             The response holds `ran` only when tools ran during the call, which only Claude
+             does (providers/claude_cli.py): [{"id", "tool", "ran_by", "input", "result",
+             "failed"}]. ran_by "claude": one of its own (a web search), with no "tool" record,
+             since orchestra didn't run it. ran_by "orchestra": one of the caller's; when an
+             agent ran it, it has a "tool" record whose tool_call_id is that `id`.
     "tool"   a tool run (agent._run_tool): tool_call_id, approval (policy.Approval, or null
              if it never got that far), result. Its parent is the chat record that asked
-             for it, which holds the tool's name and arguments.
+             for it, which holds the tool's name and arguments. (With Claude the tool runs
+             while that call is still going, so it is saved before its parent is.)
 
 The envelope:
 
@@ -256,10 +259,15 @@ def outcome(record: dict) -> str:
 def tool_call(record: dict, parent: dict | None) -> dict | None:
     """The call a tool record ran, as the model wrote it: {"name", "arguments"} (arguments is a
     JSON string). A tool record doesn't hold it: its `parent`, the chat record that asked for the
-    run, does. None if `parent` isn't given or doesn't hold this call."""
-    for call in ((parent or {}).get("response") or {}).get("tool_calls") or []:
+    run, does, among its response's tool_calls (the local model) or in its `ran` (Claude). None if
+    `parent` isn't given or doesn't hold this call."""
+    response = (parent or {}).get("response") or {}
+    for call in response.get("tool_calls") or []:
         if call.get("id") == record.get("tool_call_id"):
             return {"name": call["function"]["name"], "arguments": call["function"]["arguments"]}
+    for ran in response.get("ran") or []:  # Claude called it during the model call: it's listed there instead
+        if ran.get("id") == record.get("tool_call_id"):
+            return {"name": ran["tool"], "arguments": json.dumps(ran["input"])}
     return None
 
 

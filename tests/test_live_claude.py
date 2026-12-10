@@ -10,8 +10,11 @@ import subprocess
 
 import pytest
 
-from orchestra import chat, records
+from orchestra import chat, orchestrator, records
 from orchestra.providers import claude_cli
+from orchestra.symphony import Symphony
+from tests.test_claude_cli import claude_agent
+from tests.test_orchestrator import agents_dir  # noqa: F401 (a fixture)
 
 pytestmark = pytest.mark.live
 
@@ -85,3 +88,20 @@ def test_claude_uses_a_tool_the_caller_runs():
     assert (ran["tool"], ran["ran_by"], ran["input"], ran["failed"]) == ("read_file", "orchestra", {"path": "content/plan.md"}, False)
     assert "PINEAPPLE-42" in ran["result"]
     assert "WebSearch" not in reply.content  # given tools, it doesn't get the web ones unless asked
+
+
+def test_a_symphony_session_on_claude_reads_through_orchestras_tools(agents_dir):  # noqa: F811
+    claude_agent(agents_dir, "reader", ["read_file"])
+    symphony = Symphony.create("project-x", app="orchestra-test", agents=["reader"], conductor="# Project X\nThe plan is in content/plan.md.\n")
+    (symphony.content_dir / "plan.md").write_text("Step 1: paint the door PINEAPPLE yellow.\n")
+    conversation = orchestrator.new_conversation("reader", app="orchestra-test", symphony=symphony)
+    turn = conversation.turn("What colour does the plan say to paint the door? Read it first.")
+    assert "pineapple" in turn.answer.lower(), f"Claude's answer: {turn.answer!r}"
+    by_kind = {}
+    for record in records.read("orchestra-test"):
+        by_kind.setdefault(record["kind"], []).append(record)
+    (model,) = by_kind["chat"]
+    assert all(tool["parent"] == model["id"] and tool["approval"] == "auto-allow" for tool in by_kind["tool"])
+    assert any("PINEAPPLE" in tool["result"] for tool in by_kind["tool"])
+    assert {ran["ran_by"] for ran in model["response"]["ran"]} == {"orchestra"}  # no web tools: the agent's file didn't ask
+    conversation.end()

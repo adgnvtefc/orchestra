@@ -693,8 +693,8 @@ sequenceDiagram
   none of this Mac's Claude Code settings, skills, hooks or connectors are loaded. The check afterwards
   reads the tools the command reports it started with.
 - **Claude runs its own tools.** With the local model, the model asks for a tool and orchestra runs it
-  (section 2). Here a search happens inside the one call. So a Claude call can't carry orchestra's tools,
-  and agents and symphony sessions still use the local model.
+  (section 2). Here a search happens inside the one call, and so does any tool of the caller's that
+  Claude uses (section 16).
 - **What Claude looked up is kept.** Each search and each page it opened, with what it was given and what
   it got back, is on the reply (`reply.ran`) and in the record (`response.ran`), in order. The UI's call
   page shows them before the answer. They're part of the one `chat` record, not `tool` records: those are
@@ -707,16 +707,15 @@ sequenceDiagram
   who spoke (`<turn from="user">`), followed by the newest message. The record keeps the messages as the
   app sent them. Claude reads its earlier answers as text it's shown, and what it looked up in an
   earlier turn isn't repeated to it, only what it answered.
-- **A session can run on it, if its agent has no tools.** Each turn is one `chat()` call with the whole
-  conversation (section 7), so an agent file with `model: claude:<model>`, `temperature: null` and
-  `tools: []` works, and is saved and resumable. Starting it checks that the `claude` command is
-  installed (`providers.check`), where a local agent's start checks the local server's key. An agent with
-  tools, or any symphony session (it always has the symphony's tools), is refused at its first call.
+- **A session can run on it.** An agent file with `model: claude:<model>` and `temperature: null` works,
+  and its session is saved and resumable. Starting it checks that the `claude` command is installed
+  (`providers.check`), where a local agent's start checks the local server's key. How its tools reach
+  Claude is section 16.
 - **Through the gateway too.** The gateway calls `chat()`, so a `claude:<model>` request over HTTP works
   the same and is answered in the shape an OpenAI client expects. Its model list is the local server's,
   then Claude's when the command is installed. A request Claude can't take is a 400; the command failing
   is a 502. The gateway asks for the local server's key whichever model is wanted.
-- **Not built:** agents with tools and symphony sessions on Claude (section 16 is the first step), and images.
+- **Not built:** images.
 
 ---
 
@@ -770,8 +769,20 @@ sequenceDiagram
 - **`reply.ran` says who ran what:** `ran_by` is `"orchestra"` for one of the caller's tools and `"claude"`
   for one of its own (a web search).
 - **Not through the gateway:** an HTTP caller's tools can't be run from here, so `tools` is still a 400 there.
-- **Not built yet:** the agent loop doesn't pass its tools this way, so sessions and symphonies on Claude
-  come next (requirements, "Claude with orchestra's tools").
+- **The agent loop is such a caller.** It gives `chat()` its tools and a `run_tool` that is the same
+  `_run_tool` it uses for the local model: `Toolset.execute` (the agent's tool list, the symphony's folders,
+  approval, the sandbox), then a `tool` record. So an agent with tools, and a symphony session, runs on
+  Claude with nothing about what a tool may do written twice. What the agent's file lists is what Claude
+  can do: only reading tools, and it changes nothing. `web: true` in the file adds Claude's web tools.
+- **A turn on Claude is one step.** The local model takes a model call per step (section 2). Claude Code
+  runs the whole turn inside one call, so the turn has one model record, and each tool run is recorded
+  and traced while that call is still going: in the trace, and on the session's page in the UI, the tool
+  runs come first and the model call, with the answer, last. Each tool record's parent is that model
+  call, which lists them in `ran`.
+- **A symphony can mix agents:** each agent's file names its model, so one can run on Claude and another
+  on the local model, reading and changing the same `content/`.
+- **Not built yet:** what Claude read in an earlier turn isn't shown to it again in the next one (only what
+  it answered); writing and `bash` for an agent on Claude haven't been tried for real.
 
 ---
 
@@ -787,4 +798,4 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.
 - **Context management:** compaction when the conversation nears the 32k window.
-- **Claude in sessions and symphonies** (section 16): the agent loop passing its tools to Claude; then memory of what it read across turns; images.
+- **Claude in symphonies, the rest** (section 16): memory of what it read across turns; writing and bash, tried for real; images.

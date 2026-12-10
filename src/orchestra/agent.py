@@ -1,6 +1,13 @@
-"""The agent loop: call the model, run any tool calls, feed results back, repeat."""
+"""The agent loop: call the model, run any tool calls, feed results back, repeat.
+
+With Claude (a model named "claude:<model>") the loop is one step long: Claude calls its tools
+during the model call instead of handing them back (providers/claude_cli.py), and each one is
+run and recorded from there by the same _run_tool. Its reply has no tool calls left, so it is
+the answer.
+"""
 
 import time
+from functools import partial
 
 from orchestra import records
 from orchestra.calls import chat
@@ -39,9 +46,12 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
     for step in range(1, max_steps + 1):
         # One model call, made and recorded by chat(): the full request and response go to
         # the session's app's log. The trace only notes which record it was.
+        # run_tool and web matter to Claude only: it runs its tools during this call (_run_during),
+        # and `web` (the agent file's `web: true`) says whether it may also search the web itself.
         reply = chat(app=session.app, model=config["model"], messages=session.messages,
                      temperature=config["temperature"], tools=tools, session=session.id, symphony=session.symphony,
-                     ephemeral=session.ephemeral)
+                     ephemeral=session.ephemeral,
+                     run_tool=partial(_run_during, toolset, session, tracer, step), web=config.get("web"))
         tracer.model_call(step, reply)
 
         # Append the assistant turn, tool_calls and their ids included, so the tool results
@@ -66,7 +76,18 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
     return answer
 
 
-def _run_tool(toolset: Toolset, call: dict, session: Session, parent: str) -> tuple[str, str]:
+def _run_during(toolset: Toolset, session: Session, tracer: Tracer, step: int, call: dict, parent: str | None) -> str:
+    """Run a tool the model called in the middle of its model call, and report it to the tracer.
+    Only Claude does this: chat() calls this for each tool it wants, with the model call's record
+    id as `parent`, while the loop above is still waiting for that call's reply. So in the trace
+    these tool runs come before the model call they belong to. Returns the result, for the model.
+    """
+    result, record_id = _run_tool(toolset, call, session, parent=parent)
+    tracer.tool_run(step, record_id, call, result)
+    return result
+
+
+def _run_tool(toolset: Toolset, call: dict, session: Session, parent: str | None) -> tuple[str, str]:
     """Run one tool call and record it. Returns (result, the record's id).
 
     The tool record holds what only running it produced: who approved it, the result, and

@@ -181,7 +181,7 @@ def _came_back(record: dict) -> str:
         blocks.append(f"<details class=block><summary>thinking ({len(response['reasoning']):,} characters)</summary>"
                       f"<pre class=words>{e(response['reasoning'])}</pre></details>")
     for ran in response.get("ran") or []:  # before the answer: that's the order they happened in
-        blocks.append(_ran_itself(ran))
+        blocks.append(_ran_during(ran))
     if response.get("content"):
         blocks.append(f"<div class=block><span class=label>answer</span><pre class=words>{e(response['content'])}</pre></div>")
     for asked in response.get("tool_calls") or []:
@@ -191,16 +191,18 @@ def _came_back(record: dict) -> str:
     return f"<h2>What came back{' (finished: ' + e(why) + ')' if why else ''}</h2>" + "".join(blocks)
 
 
-def _ran_itself(ran: dict) -> str:
-    """One tool the provider ran by itself inside a model call (a web search by Claude): what
-    it was given and what it got back, the result folded shut when long."""
+def _ran_during(ran: dict) -> str:
+    """One tool that ran inside a model call, which only Claude's do: what it was given and what
+    it got back, the result folded shut when long. Either the model ran it itself (a web search),
+    or it called one of the caller's tools and orchestra ran it."""
     result = ran.get("result") or ""
     if len(result) > MAX_RESULT:
         shown = f"<details><summary>result ({len(result):,} characters)</summary><pre class=words>{e(result)}</pre></details>"
     else:
         shown = f"<span class=label>result</span><pre class=words>{e(result)}</pre>" if result else "<span class=label>no result</span>"
     failed = " · failed" if ran.get("failed") else ""
-    return (f'<div class="block{" bad" if failed else ""}"><span class=label>ran by the model itself · {e(str(ran.get("tool")))}{failed}</span>'
+    who = "run by orchestra, during the call" if ran.get("ran_by") == "orchestra" else "ran by the model itself"
+    return (f'<div class="block{" bad" if failed else ""}"><span class=label>{who} · {e(str(ran.get("tool")))}{failed}</span>'
             f"<pre>{e(_json(ran.get('input')))}</pre>{shown}</div>")
 
 
@@ -303,13 +305,16 @@ def _turn(app: str, turn: dict, by_id: dict[str, dict]) -> str:
 
 def _model_step(record: dict, aside: str) -> str:
     """One model call inside a turn: its thinking folded shut, then what it said. The tool
-    calls it asked for aren't listed here: each one's run is the next step. (A call that failed
+    calls it asked for aren't listed here: each one's run is a step of its own (the next ones
+    for the local model; the ones before it for Claude, which calls its tools during the call).
+    What Claude ran by itself (a web search) has no step, so it is shown here. (A call that failed
     isn't a step: the trace only lists calls that came back, and the turn shows the crash.)"""
     response = record.get("response") or {}
     parts = []
     if response.get("reasoning"):
         parts.append(f"<details><summary>thinking ({len(response['reasoning']):,} characters)</summary>"
                      f"<pre class=words>{e(response['reasoning'])}</pre></details>")
+    parts += [_ran_during(ran) for ran in response.get("ran") or [] if ran.get("ran_by") != "orchestra"]
     if response.get("content"):
         parts.append(f"<pre class=words>{e(response['content'])}</pre>")
     if records.outcome(record) == "cut off":

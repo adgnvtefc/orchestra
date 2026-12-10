@@ -12,8 +12,10 @@ import pytest
 from orchestra import chat, orchestrator, providers, records
 from orchestra.providers import claude_cli
 from orchestra.providers.claude_cli import ClaudeError, NotSupported
+from orchestra.symphony import Symphony
+from orchestra.tracer import read_turns
 from tests.fakes import FakeClient, reply, use_model
-from tests.test_orchestrator import agents_dir  # noqa: F401 (a fixture)
+from tests.test_orchestrator import YES, agents_dir  # noqa: F401 (agents_dir is a fixture)
 
 ASK = {"model": "claude:sonnet", "messages": [{"role": "user", "content": "What is 2 + 2?"}]}
 
@@ -357,6 +359,12 @@ class TestTools:
         assert option(command, "--tools") == "WebSearch,WebFetch"
         assert option(command, "--allowedTools") == f"WebSearch,WebFetch,{OURS}"
 
+    @pytest.mark.parametrize("web", ["yes", 1, None])
+    def test_web_is_true_or_false(self, claude, web):
+        with pytest.raises(NotSupported, match="`web` is true or false"):
+            claude_cli.send({**ASK, "web": web})
+        assert claude.calls == []
+
     def test_a_plain_call_can_go_without_the_web(self, claude):
         claude(started(tools=[]), result())
         claude_cli.send({**ASK, "web": False})
@@ -573,6 +581,113 @@ class TestChat:
         assert list(records.read("orchestra-test")) == []
 
 
+def calling(*calls, answer="done"):
+    """A stand-in for claude_cli.run that behaves as the command does when Claude uses the
+    caller's tools: it calls each (id, tool, arguments) on the tool server it's pointed at, over
+    HTTP, then prints the events of such a call. Says it started with the tools it was allowed."""
+    def run(command, prompt, tool_servers=None):
+        run.commands.append(command)
+        run.prompts.append(prompt)
+        entry = tool_servers["mcpServers"]["orchestra"]
+        events = [started(tools=option(command, "--allowedTools").split(","), connectors=SERVED)]
+        for id, tool, arguments in calls:
+            request = urllib.request.Request(entry["url"], headers=entry["headers"], method="POST", data=json.dumps(
+                {"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                 "params": {"name": tool, "arguments": arguments, "_meta": {"claudecode/toolUseId": id}}}).encode())
+            with urllib.request.urlopen(request, timeout=10) as response:
+                got = json.load(response)["result"]["content"][0]["text"]
+            events += [asks(id, "mcp__orchestra__" + tool, **arguments), gets(id, got)]
+        return printed(*events, result(answer))
+    run.commands, run.prompts = [], []
+    return run
+
+
+def claude_agent(directory, name, tools, extra=""):
+    listed = "".join(f"  - {tool}\n" for tool in tools)
+    (directory / f"{name}.md").write_text(
+        f"---\nmodel: claude:haiku\ntemperature: null\nmax_steps: 3\ntools:\n{listed}environment: none\n{extra}---\nBe brief.\n")
+
+
+class TestSymphonySession:
+    """A symphony session whose agent runs on Claude: Claude calls orchestra's tools during its
+    one model call, and each runs under the symphony's rules and is recorded, as for a local agent."""
+
+    @pytest.fixture
+    def project(self, agents_dir, tmp_path, monkeypatch):  # noqa: F811 (agents_dir is the fixture)
+        claude_agent(agents_dir, "reader", ["read_file", "open_link"])
+        script(tmp_path, monkeypatch, "exit 0\n")  # the command is "installed"
+        monkeypatch.delenv("OMLX_API_KEY", raising=False)  # the local server isn't needed
+        symphony = Symphony.create("project-x", app="orchestra-test", agents=["reader"], conductor="# Project X\nRead the plan first.\n")
+        (symphony.content_dir / "plan.md").write_text("Step 1: paint it blue.\n")
+        return symphony
+
+    def turn(self, project, monkeypatch, *calls, answer="done", ephemeral=False):
+        run = calling(*calls, answer=answer)
+        monkeypatch.setattr(claude_cli, "run", run)
+        conversation = orchestrator.new_conversation("reader", app="orchestra-test", symphony=project, ephemeral=ephemeral)
+        return conversation, conversation.turn("What does the plan say?"), run
+
+    def test_claude_reads_the_symphony_through_orchestras_tool(self, project, monkeypatch):
+        conversation, turn, run = self.turn(project, monkeypatch, ("t1", "read_file", {"path": "content/plan.md"}), answer="Paint it blue.")
+        assert turn.answer == "Paint it blue."
+        assert option(run.commands[0], "--allowedTools") == "mcp__orchestra__read_file,mcp__orchestra__open_link"
+        assert option(run.commands[0], "--tools") == ""  # no web tools: the agent's file didn't ask for them
+        assert "# Project X" in option(run.commands[0], "--system-prompt")  # CONDUCTOR.md, as for any symphony session
+        tool, model = records.read("orchestra-test")  # the tool ran, and was saved, while the model call was still going
+        assert (tool["kind"], model["kind"]) == ("tool", "chat")
+        assert tool["parent"] == model["id"] and tool["tool_call_id"] == "t1"
+        assert tool["result"] == "Step 1: paint it blue.\n" and tool["approval"] == "auto-allow"
+        assert tool["session"] == model["session"] == conversation.session.id and tool["symphony"] == model["symphony"] == "project-x"
+        assert model["response"]["ran"] == [{"id": "t1", "tool": "read_file", "ran_by": "orchestra", "input": {"path": "content/plan.md"},
+                                             "result": "Step 1: paint it blue.\n", "failed": False}]
+        assert records.tool_call(tool, model) == {"name": "read_file", "arguments": '{"path": "content/plan.md"}'}
+
+    def test_the_turn_is_one_step_with_its_tool_runs_before_the_model_call(self, project, monkeypatch):
+        conversation, turn, _ = self.turn(project, monkeypatch, ("t1", "read_file", {"path": "content/plan.md"}),
+                                          ("t2", "read_file", {"path": "content/CONDUCTOR.md"}))
+        assert (turn.summary["steps"], turn.summary["tool_calls"], turn.summary["outcome"]) == (1, 2, "answered")
+        (traced,) = read_turns(conversation.session.trace_path)
+        assert [step["kind"] for step in traced["steps"]] == ["tool_run", "tool_run", "model_call"]
+        assert [message["role"] for message in conversation.session.messages] == ["system", "user", "assistant"]
+
+    def test_a_tool_the_agent_wasnt_given_doesnt_run(self, project, monkeypatch):
+        # Claude is only offered the agent's tools; even a call that got through for another would hit the same wall.
+        _, _, _ = self.turn(project, monkeypatch, ("t1", "write_file", {"path": "content/plan.md", "content": "red"}))
+        tool, _ = records.read("orchestra-test")
+        assert tool["result"].startswith("Error: unknown tool 'write_file'") and tool["approval"] is None
+        assert (project.content_dir / "plan.md").read_text() == "Step 1: paint it blue.\n"
+
+    def test_the_symphonys_folder_rules_apply(self, project, agents_dir, monkeypatch):  # noqa: F811
+        claude_agent(agents_dir, "writer", ["read_file", "write_file"])
+        project.add_agent("writer")
+        monkeypatch.setattr(claude_cli, "run", calling(("t1", "write_file", {"path": "static/rules.md", "content": "none"}),
+                                                       ("t2", "write_file", {"path": "content/notes.md", "content": "seen"})))
+        orchestrator.new_conversation("writer", app="orchestra-test", symphony=project, approver=YES).turn("Write.")
+        refused, allowed, _ = records.read("orchestra-test")
+        assert "read-only" in refused["result"] and not (project.static_dir / "rules.md").exists()  # static/ is read-only to agents
+        assert (project.content_dir / "notes.md").read_text() == "seen"  # an agent whose file lists write_file can write content/
+
+    def test_an_ephemeral_session_records_nothing_and_its_tools_get_no_parent(self, project, monkeypatch):
+        _, turn, _ = self.turn(project, monkeypatch, ("t1", "read_file", {"path": "content/plan.md"}), answer="Blue.", ephemeral=True)
+        assert turn.answer == "Blue." and list(records.read("orchestra-test")) == []
+
+    def test_web_search_is_a_line_in_the_agents_file(self, project, agents_dir, monkeypatch):  # noqa: F811
+        claude_agent(agents_dir, "researcher", ["read_file"], extra="web: true\n")
+        project.add_agent("researcher")
+        run = calling()
+        monkeypatch.setattr(claude_cli, "run", run)
+        orchestrator.new_conversation("researcher", app="orchestra-test", symphony=project).turn("Look it up.")
+        assert option(run.commands[0], "--tools") == "WebSearch,WebFetch"
+        assert option(run.commands[0], "--allowedTools") == "WebSearch,WebFetch,mcp__orchestra__read_file"
+        (model,) = records.read("orchestra-test")
+        assert model["request"]["web"] is True
+
+    def test_a_second_turn_is_sent_the_first(self, project, monkeypatch):
+        conversation, _, run = self.turn(project, monkeypatch, ("t1", "read_file", {"path": "content/plan.md"}), answer="Paint it blue.")
+        conversation.turn("And then?")
+        assert '<turn from="assistant">\nPaint it blue.\n</turn>' in run.prompts[1] and run.prompts[1].endswith("And then?")
+
+
 class TestCheck:
     """providers.check(model): can calls to this model go out at all?"""
 
@@ -607,10 +722,12 @@ class TestSession:
         assert "Be brief." in option(command, "--system-prompt")
         assert [record["session"] for record in records.read("orchestra-test")] == [conversation.session.id] * 2
 
-    def test_an_agent_with_tools_is_refused_at_its_first_call(self, agents_dir, claude, tmp_path, monkeypatch):
-        (agents_dir / "worker.md").write_text("---\nmodel: claude:haiku\ntemperature: null\nmax_steps: 3\ntools:\n  - read_file\nenvironment: none\n---\nBe brief.\n")
+    def test_an_agent_with_tools_reads_its_workspace(self, agents_dir, tmp_path, monkeypatch):
+        claude_agent(agents_dir, "worker", ["read_file"])
         script(tmp_path, monkeypatch, "exit 0\n")
+        monkeypatch.setattr(claude_cli, "run", calling(("t1", "read_file", {"path": "a.txt"}), answer="It says A."))
         conversation = orchestrator.new_conversation("worker", app="orchestra-test")
-        with pytest.raises(NotSupported, match="`tools`"):
-            conversation.turn("Read a.txt")
-        assert claude.calls == []
+        (conversation.session.workspace / "a.txt").write_text("A")
+        assert conversation.turn("Read a.txt").answer == "It says A."
+        tool, _ = records.read("orchestra-test")
+        assert tool["result"] == "A"

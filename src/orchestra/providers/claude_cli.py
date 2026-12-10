@@ -94,6 +94,8 @@ def send(request: dict, run_tool: Callable[[dict], str] | None = None) -> dict:
     their results in the messages), and for tools without run_tool.
     """
     system, prompt = _system_and_prompt(request)
+    if not isinstance(request.get("web", True), bool):
+        raise NotSupported("a Claude call's `web` is true or false")
     tools = request.get("tools") or []
     if tools and run_tool is None:
         raise NotSupported("a Claude call can take `tools` only from a caller that runs them during the call "
