@@ -7,10 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from orchestra import chat, providers, records
+from orchestra import chat, orchestrator, providers, records
 from orchestra.providers import claude_cli
 from orchestra.providers.claude_cli import ClaudeError, NotSupported
 from tests.fakes import FakeClient, reply, use_model
+from tests.test_orchestrator import agents_dir  # noqa: F401 (a fixture)
 
 ASK = {"model": "claude:sonnet", "messages": [{"role": "user", "content": "What is 2 + 2?"}]}
 
@@ -120,6 +121,38 @@ class TestCommand:
         assert claude.calls[0][1] == "one\ntwo"
 
 
+class TestConversation:
+    TURNS = [{"role": "system", "content": "Be brief."},
+             {"role": "user", "content": "My favourite number is 41."},
+             {"role": "assistant", "content": "Noted."},
+             {"role": "user", "content": [{"type": "text", "text": "And my cat is called Pip."}]},
+             {"role": "assistant", "content": "Also noted."},
+             {"role": "user", "content": "What is the number plus one?"}]
+
+    def test_earlier_turns_are_written_into_the_prompt_in_order(self, claude):
+        claude_cli.send({"model": "claude:sonnet", "messages": self.TURNS})
+        command, prompt = claude.calls[0]
+        assert prompt == (
+            'Below is our conversation so far, oldest first. Each turn is inside a <turn> tag that says who spoke: '
+            '"user" is me, "assistant" is you.\n\n'
+            '<turn from="user">\nMy favourite number is 41.\n</turn>\n\n'
+            '<turn from="assistant">\nNoted.\n</turn>\n\n'
+            '<turn from="user">\nAnd my cat is called Pip.\n</turn>\n\n'
+            '<turn from="assistant">\nAlso noted.\n</turn>\n\n'
+            'That was the conversation so far. Now reply to my newest message:\n\n'
+            'What is the number plus one?')
+        assert option(command, "--system-prompt") == "Be brief."  # system messages stay out of the prompt
+
+    def test_one_user_message_is_passed_on_as_it_is(self, claude):
+        claude_cli.send(ASK)
+        assert claude.calls[0][1] == "What is 2 + 2?"
+
+    def test_the_record_holds_the_messages_as_the_app_sent_them(self, claude):
+        chat(app="orchestra-test", model="claude:sonnet", messages=self.TURNS)
+        (record,) = records.read("orchestra-test")
+        assert record["request"]["messages"] == self.TURNS
+
+
 class TestNotSupported:
     @pytest.mark.parametrize("option_name, value", [("tools", [{"type": "function"}]), ("temperature", 0.2), ("max_tokens", 100)])
     def test_options_the_command_has_no_setting_for(self, claude, option_name, value):
@@ -130,12 +163,23 @@ class TestNotSupported:
     @pytest.mark.parametrize("messages", [
         [],
         [{"role": "system", "content": "Only a system message."}],
-        [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}, {"role": "user", "content": "Again"}],
         [{"role": "assistant", "content": "Not from a user"}],
+        [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}],
     ])
-    def test_anything_but_one_user_message(self, claude, messages):
-        with pytest.raises(NotSupported, match="exactly one user message"):
+    def test_a_conversation_that_doesnt_end_with_the_user(self, claude, messages):
+        with pytest.raises(NotSupported, match="last message must be from the user"):
             claude_cli.send({"model": "claude:sonnet", "messages": messages})
+        assert claude.calls == []
+
+    @pytest.mark.parametrize("earlier", [
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "a.txt"},
+        {"role": "developer", "content": "Some other role"},
+    ])
+    def test_a_conversation_with_tool_calls_or_results_in_it(self, claude, earlier):
+        # An agent's conversation with the local model, say: Claude can't be given orchestra's tools.
+        with pytest.raises(NotSupported, match="user and assistant messages only"):
+            claude_cli.send({"model": "claude:sonnet", "messages": [{"role": "user", "content": "Hi"}, earlier, {"role": "user", "content": "Again"}]})
         assert claude.calls == []
 
     @pytest.mark.parametrize("content", [
@@ -366,3 +410,46 @@ class TestChat:
         answer = chat(app="orchestra-test", model="claude:sonnet", messages=ASK["messages"], ephemeral=True)
         assert answer.content == "4" and answer.id is None
         assert list(records.read("orchestra-test")) == []
+
+
+class TestCheck:
+    """providers.check(model): can calls to this model go out at all?"""
+
+    def test_a_claude_model_needs_the_command_not_the_local_key(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("OMLX_API_KEY", raising=False)
+        with pytest.raises(ClaudeError, match="isn't installed"):  # conftest's COMMAND doesn't exist
+            providers.check("claude:sonnet")
+        script(tmp_path, monkeypatch, "exit 0\n")
+        providers.check("claude:sonnet")  # installed: fine, and no local key was needed
+
+    def test_any_other_model_needs_the_local_key(self, monkeypatch):
+        monkeypatch.delenv("OMLX_API_KEY", raising=False)
+        with pytest.raises(providers.MissingAPIKey):
+            providers.check("Qwen3.8-27B-MLX-8bit")
+
+
+class TestSession:
+    """An agent with no tools of its own can run on Claude: each turn is one chat() call."""
+
+    def test_two_turns(self, agents_dir, claude, tmp_path, monkeypatch):
+        (agents_dir / "talker.md").write_text("---\nmodel: claude:haiku\ntemperature: null\nmax_steps: 3\ntools: []\nenvironment: none\n---\nBe brief.\n")
+        script(tmp_path, monkeypatch, "exit 0\n")  # the command is "installed"; run() is still the scripted one
+        monkeypatch.delenv("OMLX_API_KEY", raising=False)  # the local server isn't needed at all
+        conversation = orchestrator.new_conversation("talker", app="orchestra-test")
+        claude(started(), result("Noted."))
+        assert conversation.turn("My favourite number is 41.").answer == "Noted."
+        claude(started(), result("42"))
+        assert conversation.turn("What is it plus one?").answer == "42"
+        (_, first), (command, second) = claude.calls
+        assert first == "My favourite number is 41."
+        assert '<turn from="assistant">\nNoted.\n</turn>' in second and second.endswith("What is it plus one?")
+        assert "Be brief." in option(command, "--system-prompt")
+        assert [record["session"] for record in records.read("orchestra-test")] == [conversation.session.id] * 2
+
+    def test_an_agent_with_tools_is_refused_at_its_first_call(self, agents_dir, claude, tmp_path, monkeypatch):
+        (agents_dir / "worker.md").write_text("---\nmodel: claude:haiku\ntemperature: null\nmax_steps: 3\ntools:\n  - read_file\nenvironment: none\n---\nBe brief.\n")
+        script(tmp_path, monkeypatch, "exit 0\n")
+        conversation = orchestrator.new_conversation("worker", app="orchestra-test")
+        with pytest.raises(NotSupported, match="`tools`"):
+            conversation.turn("Read a.txt")
+        assert claude.calls == []

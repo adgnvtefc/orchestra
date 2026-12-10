@@ -17,14 +17,17 @@ Three ways this differs from oMLX, the local server:
   a list of what Claude ran on the way (the answer's "ran"). So a request can't carry
   orchestra's tools.
 
-  The command takes one prompt, not a list of messages. For now a request may hold
-  system messages and one user message; a longer conversation is refused.
+  The command takes one prompt, not a list of messages. A request with one user message
+  is passed on as it is. A longer conversation is written out into the prompt, each earlier
+  turn marked with who said it, followed by the newest message (_folded). So Claude reads
+  its own earlier answers as text it is shown, not as turns it remembers.
 
 send() returns the same plain dict as omlx.send(), so calls.chat() records it the same way.
 """
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -53,11 +56,19 @@ def handles(model: str) -> bool:
     return model.startswith(PREFIX)
 
 
+def check() -> None:
+    """Fail now if the command isn't installed. (Whether it's signed in isn't checked: that
+    would take running it, and a call that isn't signed in says so itself.)"""
+    if shutil.which(COMMAND) is None:
+        raise ClaudeError(f"the `{COMMAND}` command isn't installed, or isn't on PATH")
+
+
 def send(request: dict) -> dict:
     """Send one chat request to Claude; return the answer as the same plain dict as omlx.send().
 
-    `request` is {"model": "claude:<model>", "messages": [...]}. Raises NotSupported if it
-    holds anything else (tools, temperature, max_tokens, images, or more than one turn).
+    `request` is {"model": "claude:<model>", "messages": [...]}: system messages, then user
+    and assistant messages in turn, ending with a user message. Raises NotSupported if it
+    holds anything else (tools, temperature, max_tokens, images, tool calls or their results).
     """
     system, prompt = _system_and_prompt(request)
     events = _events(run(command(request["model"].removeprefix(PREFIX), system), prompt))
@@ -121,9 +132,39 @@ def _system_and_prompt(request: dict) -> tuple[str, str]:
             raise NotSupported(f"a Claude call can't take `{option}`: the `claude` command has no such setting")
     system = [_text(message) for message in request["messages"] if message.get("role") == "system"]
     rest = [message for message in request["messages"] if message.get("role") != "system"]
-    if len(rest) != 1 or rest[0].get("role") != "user":
-        raise NotSupported("a Claude call takes system messages and exactly one user message, for now")
-    return "\n\n".join(system), _text(rest[0])
+    if not rest or rest[-1].get("role") != "user":
+        raise NotSupported("a Claude call's last message must be from the user")
+    for message in rest:
+        if message.get("role") not in ("user", "assistant") or message.get("tool_calls"):
+            raise NotSupported("a Claude call's conversation holds user and assistant messages only: no tool calls or tool results")
+    earlier, newest = rest[:-1], _text(rest[-1])
+    return "\n\n".join(system), _folded(earlier, newest) if earlier else newest
+
+
+def _folded(earlier: list[dict], newest: str) -> str:
+    """A conversation as one prompt: every earlier turn written out in order, each inside a
+    tag saying who spoke, then the newest message.
+
+        Below is our conversation so far, oldest first. ...
+
+        <turn from="user">
+        My favourite number is 41.
+        </turn>
+
+        <turn from="assistant">
+        Noted.
+        </turn>
+
+        That was the conversation so far. Now reply to my newest message:
+
+        What is it plus one?
+    """
+    turns = "\n\n".join(f'<turn from="{message["role"]}">\n{_text(message)}\n</turn>' for message in earlier)
+    return ("Below is our conversation so far, oldest first. Each turn is inside a <turn> tag that says who spoke: "
+            '"user" is me, "assistant" is you.\n\n'
+            f"{turns}\n\n"
+            "That was the conversation so far. Now reply to my newest message:\n\n"
+            f"{newest}")
 
 
 def _text(message: dict) -> str:

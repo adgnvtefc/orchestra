@@ -55,3 +55,13 @@ def test_what_claude_looked_up_is_recorded():
     assert "example.com" in opened["input"]["url"] and opened["result"] and not opened["failed"]
     (record,) = records.read("orchestra-test")
     assert record["response"]["ran"] == reply.ran
+
+
+def test_a_conversation_is_remembered():
+    reply = chat(app="orchestra-test", model="claude:haiku", messages=[
+        {"role": "system", "content": "Answer with a number only."},
+        {"role": "user", "content": "My favourite number is 41."},
+        {"role": "assistant", "content": "Noted."},
+        {"role": "user", "content": "What is my favourite number plus one?"}])
+    assert "42" in reply.content, f"Claude's answer: {reply.content!r}"
+    assert reply.ran == []  # nothing to look up

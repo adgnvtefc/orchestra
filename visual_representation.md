@@ -442,7 +442,7 @@ src/orchestra/
   agent.py                      the loop
   calls.py                      chat(): one model call for any app, made and recorded
   records.py                    the record format: writes <app>/log/, reads it back (apps, read, find, summarize), app_dir()
-  providers/    __init__.py     send(): picks the provider from the request's model
+  providers/    __init__.py     send() and check(): pick the provider from the model's name
                 omlx.py         the model server: client (cached; 600 s timeout, 2 retries), send (the only code that has a client or knows oMLX's responses)
                 claude_cli.py   Claude through the `claude` command: the locked-down command line, running it, reading what it prints
   tools/        base.py, toolset.py, builtin/{fs,shell}.py
@@ -473,7 +473,7 @@ flowchart TD
     gatewaymod --> records
     orch["orchestrator.py<br/>control plane: Conversation,<br/>no terminal I/O"] --> agent["agent.py<br/>the loop"]
     orch --> loader["config.py<br/>Project (root + its tools); reads + resolves<br/>agents/ and environments/ into a RunConfig"]
-    orch --> providers["providers/<br/>send picks one: omlx.py (client, send,<br/>accepts_key, error_response)<br/>or claude_cli.py (the claude command)"]
+    orch --> providers["providers/<br/>send and check pick one: omlx.py (client, send,<br/>accepts_key, error_response)<br/>or claude_cli.py (the claude command)"]
     base --> sandboxmod["sandbox.py<br/>Seatbelt: confine bash"]
     agent --> calls
     loader --> envmod
@@ -672,8 +672,8 @@ sequenceDiagram
     App->>Chat: model="claude:sonnet", messages
     Chat->>Send: the request
     Send->>Cli: the model starts with "claude:"
-    Note over Cli: refuse what the command can't take:<br/>tools, temperature, max_tokens,<br/>images, more than one turn
-    Cli->>Cmd: run it in a new empty folder<br/>system messages: --system-prompt<br/>the user message: standard input
+    Note over Cli: refuse what the command can't take:<br/>tools, temperature, max_tokens, images.<br/>Write earlier turns into the prompt
+    Cli->>Cmd: run it in a new empty folder<br/>system messages: --system-prompt<br/>the prompt: standard input
     Note over Cmd: starts with two tools only:<br/>WebSearch, WebFetch.<br/>No bash, no file tools, no connectors,<br/>none of this Mac's Claude Code setup
     Cmd->>Anthropic: the prompt (this leaves the Mac)
     Anthropic-->>Cmd: the answer (after any searches, run by Claude Code itself)
@@ -701,8 +701,17 @@ sequenceDiagram
 - **The sign-in is the command's own** (`claude auth login`, done once in a terminal). Orchestra holds no
   key for Claude. The command is started without the variables Claude Code sets for its own sessions,
   and without `ANTHROPIC_API_KEY`, so a call is never billed to a key by surprise.
-- **Not built yet** (requirements, "Claude build steps"): a request with more than one turn is refused,
-  and the gateway's model list doesn't include Claude.
+- **A conversation is written out.** The command takes one prompt, not a list of messages. One user
+  message is passed on as it is. With earlier turns, each is written into the prompt inside a tag saying
+  who spoke (`<turn from="user">`), followed by the newest message. The record keeps the messages as the
+  app sent them. Claude reads its earlier answers as text it's shown, and what it looked up in an
+  earlier turn isn't repeated to it, only what it answered.
+- **A session can run on it, if its agent has no tools.** Each turn is one `chat()` call with the whole
+  conversation (section 7), so an agent file with `model: claude:<model>`, `temperature: null` and
+  `tools: []` works, and is saved and resumable. Starting it checks that the `claude` command is
+  installed (`providers.check`), where a local agent's start checks the local server's key. An agent with
+  tools, or any symphony session (it always has the symphony's tools), is refused at its first call.
+- **Not built yet** (requirements, "Claude build steps"): the gateway's model list doesn't include Claude.
 
 ---
 
@@ -718,4 +727,4 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.
 - **Context management:** compaction when the conversation nears the 32k window.
-- **Claude, the rest** (section 15): conversations, the gateway's model list; later, orchestra's own read-only tools for it.
+- **Claude, the rest** (section 15): the gateway's model list; later, orchestra's own read-only tools for it.

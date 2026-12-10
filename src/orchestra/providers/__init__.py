@@ -15,7 +15,7 @@ from orchestra.providers import claude_cli, omlx
 from orchestra.providers.claude_cli import ClaudeError
 from orchestra.providers.omlx import MissingAPIKey, ServerError, accepts_key, error_response, models
 
-__all__ = ["ClaudeError", "MissingAPIKey", "ServerError", "accepts_key", "error_response", "models", "send"]
+__all__ = ["ClaudeError", "MissingAPIKey", "ServerError", "accepts_key", "check", "error_response", "models", "send"]
 
 
 def send(request: dict) -> dict:
@@ -23,3 +23,13 @@ def send(request: dict) -> dict:
     (described in omlx.send)."""
     provider = claude_cli if claude_cli.handles(request["model"]) else omlx
     return provider.send(request)
+
+
+def check(model: str) -> None:
+    """Fail now if no call to `model` could go out at all: the local server's key isn't set
+    (MissingAPIKey), or the `claude` command isn't installed (ClaudeError). For checking
+    before starting something long, like a session; a call can still fail later."""
+    if claude_cli.handles(model):
+        claude_cli.check()
+    else:
+        omlx.client()

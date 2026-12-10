@@ -146,9 +146,12 @@ Before an app uses it:
 - **It counts against the Claude plan** the command is signed in to, which has limits.
 - **Claude can search the web and open pages, and nothing else.** It can't read or change files, and it
   can't take your `tools`.
-- **For now it takes system messages and one user message, text only.** `tools`, `temperature`,
-  `max_tokens`, images and a longer conversation raise `orchestra.providers.claude_cli.NotSupported`
-  (recorded, then raised).
+- **Text only.** `tools`, `temperature`, `max_tokens`, images, and a conversation with tool calls or tool
+  results in it raise `orchestra.providers.claude_cli.NotSupported` (recorded, then raised).
+- **A conversation works:** send system messages, then user and assistant messages in turn, ending with
+  a user message, as with the local model. Orchestra writes the earlier turns into one prompt for Claude.
+- **Sessions:** an agent whose file says `model: claude:sonnet`, `temperature: null` and `tools: []` runs
+  on Claude. An agent with tools can't, and neither can a symphony session.
 - **What it looked up comes back with the answer:** `reply.ran` is a list, in order, of each search and
   each page it opened: `{"tool": "WebSearch", "input": {"query": ...}, "result": "...", "failed": False}`.
   It's empty when Claude answered from what it knows, and always empty for the local model.

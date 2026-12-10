@@ -14,14 +14,13 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from orchestra import records
+from orchestra import providers, records
 from orchestra.agent import run_agent
 from orchestra.config import Project, RunConfig, resolve_agent, resolve_run_config
 from orchestra.environment import provision
 from orchestra.policy import Approver, Policy, deny_all, require_sandbox_for_auto_approval
 from orchestra.provenance import agent_version
 from orchestra.sandbox import Seatbelt, Unsandboxed, default_sandbox
-from orchestra.providers import omlx
 from orchestra.session import Session
 from orchestra.symphony import EPHEMERAL_NOTE, FOLDERS, Symphony
 from orchestra.tools import Folder, OpenableLink, ToolContext, Toolset
@@ -142,7 +141,7 @@ def new_conversation(
     records.check_app(app)
     if symphony is not None:
         check_symphony(symphony, app, agent_name)
-    omlx.client()  # a missing API key fails here, before a session is created (oMLX: the only provider)
+    providers.check(rc.agent["model"])  # a missing API key (or claude command) fails here, before a session is created
     session = start_session(rc, project, app, symphony, ephemeral)
     toolset = build_toolset(session, rc.agent.get("tools", []), approver, sandbox, project)
     conversation = Conversation(session, rc.agent, toolset)
@@ -178,7 +177,7 @@ def resume_conversation(
     project = Project(session.config_root or caller.root, caller.extra_tools, caller.extra_link_kinds)
     agent = resolve_agent(session.agent, project)
     agent["environment"] = session.environment  # what the workspace was set up with, not today's file
-    omlx.client()  # a missing API key fails here, before any turn runs
+    providers.check(agent["model"])  # a missing API key (or claude command) fails here, before any turn runs
     toolset = build_toolset(session, agent.get("tools", []), approver, sandbox, project)
     return Conversation(session, agent, toolset)
 

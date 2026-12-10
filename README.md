@@ -275,9 +275,11 @@ reply = chat(app="jewels", model="claude:sonnet", messages=[
   command is signed in to. It's never a default: only a model starting with `claude:` goes there.
 - **Claude can only chat and read the web** (search, and opening a page). It has no other tools and
   none of this Mac's Claude Code setup, so it can change nothing. This is checked after every call.
-- **For now:** system messages and one user message, text only. `tools`, `temperature`, `max_tokens`,
-  images and a longer conversation are refused with `orchestra.providers.claude_cli.NotSupported`.
-  Agents and symphony sessions still use the local model.
+- **Text only, and none of orchestra's tools.** `tools`, `temperature`, `max_tokens`, images, and a
+  conversation with tool calls in it are refused with `orchestra.providers.claude_cli.NotSupported`.
+- **A conversation works:** earlier user and assistant messages are written into the prompt, in order.
+- **An agent with no tools can run on it** (`model: claude:sonnet`, `temperature: null`, `tools: []` in
+  its file). Agents with tools, and symphony sessions, still need the local model.
 - **What it looked up is kept:** `reply.ran` lists each search and each page it opened, in order, as
   `{"tool", "input", "result", "failed"}`. The record holds the same list (`response.ran`), and the UI's
   page for the call shows it before the answer.
