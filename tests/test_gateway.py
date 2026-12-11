@@ -206,7 +206,9 @@ class TestRefused:
         host, port = url.removeprefix("http://").split(":")
         with socket.create_connection((host, int(port)), timeout=5) as sock:
             sock.sendall(f"POST {PATH} HTTP/1.1\r\nAuthorization: Bearer {KEY}\r\nContent-Length: 100\r\n\r\n{{}}".encode())
-            answer = sock.recv(1024)  # the gateway stops waiting for the missing 98 bytes
+            answer = b""  # the gateway stops waiting for the missing 98 bytes, answers, and closes
+            while chunk := sock.recv(1024):  # until it closes: one read may hold the headers only
+                answer += chunk
         assert answer.startswith(b"HTTP/1.0 408") and b"didn't arrive within 0.3 seconds" in answer
         assert fake.requests == []
 
