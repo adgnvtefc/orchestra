@@ -787,8 +787,9 @@ sequenceDiagram
   the answer, the same shape a local agent's turn leaves. The loop saves those, so a session's saved
   conversation looks alike whichever model ran it. When the next turn is written into one prompt
   (section 15), each earlier tool becomes a `<used_tool>` tag holding what it returned.
-- **Not tried for real yet:** writing and `bash` for an agent on Claude. The rules are the same code and the
-  tests cover a write; only reading has been run with the real model.
+- **Writing and `bash` work the same way,** if the agent's file lists them: run once with the real model
+  (a write to `content/`, a sandboxed command). That time Claude declined to touch `static/` by itself, so
+  the refusal of such a write is shown by the tests, not by the real model.
 
 ---
 
@@ -804,4 +805,4 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.
 - **Context management:** compaction when the conversation nears the 32k window.
-- **Claude in symphonies, the rest** (section 16): writing and bash, tried for real; images.
+- **Claude, the rest:** images; a limit on how many tools one turn may call.

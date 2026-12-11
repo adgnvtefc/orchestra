@@ -422,9 +422,9 @@ always comes from the folder the session was created in).
   decides how many tools to call inside it. The 600-second limit on the call is the only stop.
 - **An agent on Claude is re-sent everything it read, every turn,** as a local agent is: a long session
   in a symphony with big files sends them to Anthropic again each turn. Nothing trims a long conversation yet.
-- **Writing and `bash` for an agent on Claude are untested with the real model.** The rules are the same
-  code as for a local agent, and the tests cover a write, but so far only reading has been run for real.
-  A tool that waits for a person's approval holds Claude's call open while it waits.
+- **Writing and `bash` for an agent on Claude have been run once with the real model** (a write to
+  `content/`, one sandboxed command). The rules are the same code as for a local agent. A tool that waits
+  for a person's approval holds Claude's call open while it waits.
 
 - **While Claude uses your tools, they're reachable on this Mac:** for the length of that one call a
   small server listens on `127.0.0.1`. Every request needs a secret made for that call, kept in a
