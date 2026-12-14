@@ -463,6 +463,10 @@ always comes from the folder the session was created in).
 - **The UI isn't always on, on purpose:** it has no sign-in, so left running it would show every prompt
   and answer to any account or program on this Mac, which locking `~/.orchestra` is meant to stop. It's
   started by hand (`orchestra ui`). monitor-hub's tile gets its numbers from the gateway instead.
+- **The always-on gateway can't reach Claude yet:** launchd starts it with a bare `PATH`, where the
+  `claude` command isn't found, so `claude:<model>` isn't in its model list and such a call through it
+  fails (found 2026-12-14, right after installing). `chat()` inside an app's own process isn't affected.
+  Fixing it means the command's folder on the plist's `PATH`, and a sign-in that lasts (the flag above).
 - **`/api/tile` and `/health` on the gateway need no key:** any program on this Mac can read today's
   counts and app names (nothing from a call).
 - **Images in a session's saved conversation are kept:** records leave images out, but an agent session
