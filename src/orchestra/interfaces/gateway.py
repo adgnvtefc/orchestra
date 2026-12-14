@@ -6,6 +6,7 @@
                                                 Claude's (not a call: nothing to record); clients like
                                                 chaos check it first
     GET  /health                                "ok", or "issues: ..." after a call failed (for monitor-hub)
+    GET  /api/tile                              today's numbers as JSON, for monitor-hub's tile: no key, nothing from a call
 
 An app uses the gateway exactly like the model server, with one change, its base URL:
 
@@ -112,6 +113,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":  # no key: it says only whether the gateway is doing its job
             self._send(200, self.server.health().encode(), "text/plain")
             return
+        if self.path == "/api/tile":  # no key either: counts and times only (records.day_summary says which).
+            try:                      # monitor-hub draws its tile from this shape: change it and the hub has to change too
+                self._send_json(200, records.day_summary())
+            except ValueError as damaged:  # a log line that isn't a record: says which file, nothing from it
+                self._send(500, str(damaged).encode(), "text/plain")
+            return
         self.ephemeral = is_ephemeral(self.path)
         try:
             self._check_key()
@@ -160,8 +167,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_request(self, code="-", size="-"):
         """One line per request (method, path, status; never content), except ephemeral ones:
-        those leave no trace at all, not even that they happened."""
-        if not self.ephemeral:
+        those leave no trace at all, not even that they happened. And except monitor-hub's
+        two questions, asked every minute: they'd bury the calls."""
+        if not self.ephemeral and getattr(self, "path", "") not in ("/health", "/api/tile"):
             super().log_request(code, size)
 
     def _check_key(self):

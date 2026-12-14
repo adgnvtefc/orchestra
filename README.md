@@ -314,7 +314,7 @@ client = OpenAI(base_url="http://127.0.0.1:8001/textbot/v1", api_key=OMLX_API_KE
 | | |
 |---|---|
 | **Port** | `8001` (`$PORT`), on `127.0.0.1` only: this Mac, not the network |
-| **Endpoints** | `POST /<app>/v1/chat/completions`; `POST /<app>/ephemeral/v1/chat/completions` (recorded nowhere, not even in the gateway's log); `GET /<app>/v1/models` (the server's list, not recorded); `GET /health` → `ok`, or `issues: ...` after a call failed |
+| **Endpoints** | `POST /<app>/v1/chat/completions`; `POST /<app>/ephemeral/v1/chat/completions` (recorded nowhere, not even in the gateway's log); `GET /<app>/v1/models` (the server's list, not recorded); `GET /health` → `ok`, or `issues: ...` after a call failed; `GET /api/tile` → today's numbers as JSON, for monitor-hub |
 | **Key** | the model server's own (`OMLX_API_KEY`), so it lets in exactly who oMLX would |
 | **Request** | `model`, `messages`, and optionally `temperature`, `max_tokens`, `tools`; `metadata` (kept with the record, not sent to the model); `stream` only `false`. Anything else is refused (400), never silently dropped |
 | **Response** | the model server's, unchanged; the record's id in the `X-Orchestra-Record` header |
@@ -338,6 +338,11 @@ owner-only. monitor-hub watches it (port 8001 in its `SERVICES`).
 `/health` needs no key and says whether the gateway is doing its job: `ok`, or
 `issues: the last call failed with a 502` (any 5xx) until a call works again. Only the status is
 kept, nothing from the call. Refused requests (4xx) and ephemeral calls don't change it.
+
+`/api/tile` needs no key either. It's what monitor-hub's orchestra tile shows: today's model calls,
+how many failed or were cut off, tokens, model time, which apps called and when, and when the newest
+record was. Numbers, app names and times only. monitor-hub draws from this shape
+(`records.day_summary`), so changing it means changing the hub's `web/orchestra/mini.js`.
 
 ## Reading the records: `orchestra log`
 
@@ -455,7 +460,11 @@ always comes from the folder the session was created in).
   other name. Opening it to the tailnet (to read it from a phone) would need a sign-in first.
 - **The UI doesn't show sessions from before apps** (the 38 in `~/.orchestra/sessions/`, from October):
   they belong to no app and have the old one-file-per-turn traces.
-- **The UI isn't always on or registered with monitor-hub yet:** it's started by hand (`orchestra ui`).
+- **The UI isn't always on, on purpose:** it has no sign-in, so left running it would show every prompt
+  and answer to any account or program on this Mac, which locking `~/.orchestra` is meant to stop. It's
+  started by hand (`orchestra ui`). monitor-hub's tile gets its numbers from the gateway instead.
+- **`/api/tile` and `/health` on the gateway need no key:** any program on this Mac can read today's
+  counts and app names (nothing from a call).
 - **Images in a session's saved conversation are kept:** records leave images out, but an agent session
   re-sends its whole conversation each turn, so `messages.jsonl` has to hold any image in it. No app
   sends images in a session today.

@@ -542,7 +542,13 @@ sequenceDiagram
   with a 502` when the gateway is up but its last call failed (any 5xx), until a call works again. A
   request the gateway refused (4xx) is the caller's mistake and changes nothing, and an ephemeral call
   leaves no trace here either.
-- **Always on** through launchd (`launchd/install.sh`): started at login, restarted if it stops.
+- **`GET /api/tile`** is for monitor-hub's orchestra tile and needs no key either. It answers today's
+  numbers as JSON (`records.day_summary`): model calls, how many failed or were cut off, tokens, model
+  time, the apps that called and when, and when the newest record of all was. Counts, app names and
+  times only: nothing a call sent or got back. The hub draws its tile from this shape, so changing it
+  means changing the hub.
+- **Always on** through launchd (`launchd/install.sh`): started at login, restarted if it stops. Its log
+  has a line per request, except these two (the hub asks each every minute) and ephemeral calls.
 - **`GET /<app>/v1/models`** passes on the server's model list (not a model call: not recorded), because
   clients like chaos check it before they start.
 - **Faithful or refused:** the gateway sends exactly what it was asked, or refuses (400) and
@@ -804,7 +810,7 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **textbot and chaos through the gateway.** (jewels and better-pixels already use `chat()`.)
 - **The agent builder** (R26): models, skills, tools, and prompts put together into agents, versioned.
 - **Symphony follow-ups:** several sessions at once.
-- **The UI, always on and doing things:** started by launchd, registered with monitor-hub; later, starting a session from the page.
+- **The UI, always on and doing things:** it has no sign-in, so always on it would show every prompt to any account on this Mac. It stays hand-started until it has one; later, starting a session from the page.
 - **More ways to read records:** a session as a tree of its records; search.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.

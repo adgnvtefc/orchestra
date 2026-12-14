@@ -49,7 +49,7 @@ import re
 import secrets
 import threading
 from collections.abc import Iterable, Iterator, Sequence
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from orchestra import provenance
@@ -153,11 +153,40 @@ def apps() -> list[str]:
     return sorted(folder.name for folder in ORCHESTRA_DIR.iterdir() if (folder / "log").is_dir())
 
 
-def read(app: str) -> Iterator[dict]:
-    """Every record of `app`, oldest first. A line that isn't a record raises ValueError
-    saying where, rather than being skipped: a log viewer shouldn't hide damage."""
-    for path in sorted((app_dir(app) / "log").glob("*.jsonl")):
+def read(app: str, day: str | None = None) -> Iterator[dict]:
+    """Every record of `app`, oldest first, or only those of one `day` ("2026-12-14": only that
+    day's file is opened). A line that isn't a record raises ValueError saying where, rather
+    than being skipped: a log viewer shouldn't hide damage."""
+    for path in sorted((app_dir(app) / "log").glob(f"{day or '*'}.jsonl")):
         yield from _read_file(path)
+
+
+def last_time(app: str) -> str | None:
+    """When `app`'s newest record started, or None if it has none. Only the end of its newest
+    log file is read (the last line: records are appended as they finish), so this stays
+    quick however much is logged."""
+    for path in sorted((app_dir(app) / "log").glob("*.jsonl"), reverse=True):
+        with path.open("rb") as file:
+            end = file.seek(0, os.SEEK_END)
+            tail = b""
+            while end and b"\n" not in tail.rstrip(b"\n"):  # until the tail holds a whole last line
+                start = max(0, end - 65536)
+                file.seek(start)
+                tail = file.read(end - start) + tail
+                end = start
+        lines = tail.splitlines()
+        if lines:
+            try:
+                return json.loads(lines[-1])["time"]
+            except ValueError:
+                raise ValueError(f"{path}: its last line isn't a record") from None
+    return None
+
+
+def milliseconds(time: str) -> int:
+    """A record's time as milliseconds since 1970, which means the same moment anywhere. (A
+    record's own time is this Mac's clock with no zone: fine here, wrong on a phone abroad.)"""
+    return int(datetime.fromisoformat(time).timestamp() * 1000)
 
 
 def find(record_id: str) -> dict | None:
@@ -199,6 +228,37 @@ def summarize(records: Iterable[dict]) -> dict:
                 totals["tokens"][key] += (record.get("usage") or {}).get(key, 0)
     totals["seconds"] = round(totals["seconds"], 3)
     return totals
+
+
+def day_summary(day: str | None = None) -> dict:
+    """One day's model calls over every app (today's, unless `day` says another). Numbers and
+    times only: nothing a call sent or got back.
+
+        day       the day counted, "2026-12-14", by this Mac's clock
+        calls     model calls that day
+        errors    how many of them failed
+        cut_off   how many ran out of max_tokens
+        tokens    {"prompt", "completion", "cached"}
+        seconds   the time they took
+        apps      [{"name", "calls", "last"}], one per app with a model call that day, latest first
+        latest    {"app", "ts"}: the newest record of all, that day or not (None if there are none)
+
+    `last` and `ts` are milliseconds since 1970 (see milliseconds()).
+    """
+    day = day or date.today().isoformat()
+    per_app = {app: summarize(record for record in read(app, day) if record["kind"] == "chat") for app in apps()}
+    busy = sorted(((app, totals) for app, totals in per_app.items() if totals["chats"]), key=lambda pair: pair[1]["last"], reverse=True)
+    newest = max(((time, app) for app in per_app if (time := last_time(app))), default=None)
+    return {
+        "day": day,
+        "calls": sum(totals["chats"] for _, totals in busy),
+        "errors": sum(totals["errors"] for _, totals in busy),
+        "cut_off": sum(totals["cut_off"] for _, totals in busy),
+        "tokens": {key: sum(totals["tokens"][key] for _, totals in busy) for key in ("prompt", "completion", "cached")},
+        "seconds": round(sum(totals["seconds"] for _, totals in busy), 3),
+        "apps": [{"name": app, "calls": totals["chats"], "last": milliseconds(totals["last"])} for app, totals in busy],
+        "latest": {"app": newest[1], "ts": milliseconds(newest[0])} if newest else None,
+    }
 
 
 def without_images(messages: Sequence[dict], note: str = "not kept") -> list[dict]:

@@ -3,6 +3,7 @@
 import json
 import re
 import threading
+from datetime import date, datetime
 
 import pytest
 
@@ -144,6 +145,43 @@ class TestReading:
         same_day = chat_record(time="2026-11-21T10:00:00.000")
         assert [r["id"] for r in records.read("jewels")] == [early["id"], late["id"], same_day["id"]]
 
+    def test_read_one_day_opens_only_that_days_file(self, orchestra_dir):
+        chat_record(time="2026-11-20T09:00:00.000")
+        wanted = chat_record(time="2026-11-21T09:00:00.000")
+        (orchestra_dir / "jewels" / "log" / "2026-11-20.jsonl").write_text("damaged\n")  # never opened, so never noticed
+        assert [r["id"] for r in records.read("jewels", "2026-11-21")] == [wanted["id"]]
+        assert list(records.read("jewels", "2026-11-22")) == []
+
+    def test_last_time_is_the_newest_records_start(self, orchestra_dir):
+        chat_record(app="textbot")  # so there's a ~/.orchestra with another app in it
+        (orchestra_dir / "jewels" / "log").mkdir(parents=True)
+        assert records.last_time("jewels") is None
+        chat_record(time="2026-11-20T09:00:00.000")
+        chat_record(time="2026-11-21T09:00:00.000")
+        chat_record(time="2026-11-21T10:30:00.000")
+        assert records.last_time("jewels") == "2026-11-21T10:30:00.000"
+
+    def test_last_time_reads_a_last_line_of_any_length(self):
+        chat_record(time="2026-11-21T09:00:00.000")
+        chat_record(time="2026-11-21T10:00:00.000", request={"model": "m", "messages": [{"role": "user", "content": "x" * 200_000}]})
+        assert records.last_time("jewels") == "2026-11-21T10:00:00.000"  # the line is longer than one read from the end
+
+    def test_last_time_skips_an_empty_newest_file(self, orchestra_dir):
+        chat_record(time="2026-11-20T09:00:00.000")
+        (orchestra_dir / "jewels" / "log" / "2026-11-21.jsonl").touch()
+        assert records.last_time("jewels") == "2026-11-20T09:00:00.000"
+
+    def test_last_time_with_a_damaged_last_line_says_which_file(self, orchestra_dir):
+        chat_record()
+        log = orchestra_dir / "jewels" / "log" / "2026-11-20.jsonl"
+        log.write_text(log.read_text() + '{"half a rec\n')
+        with pytest.raises(ValueError, match=r"2026-11-20.jsonl: its last line isn't a record"):
+            records.last_time("jewels")
+
+    def test_milliseconds_is_the_same_moment_anywhere(self):
+        moment = datetime(2026, 11, 21, 10, 30, 0, 250000)  # this Mac's clock, as a record's time is
+        assert records.milliseconds("2026-11-21T10:30:00.250") == int(moment.timestamp() * 1000)
+
     def test_a_damaged_line_says_where(self, orchestra_dir):
         chat_record()
         log = orchestra_dir / "jewels" / "log" / "2026-11-20.jsonl"
@@ -160,6 +198,33 @@ class TestReading:
     def test_find_nothing(self, record_id):
         chat_record()
         assert records.find(record_id) is None
+
+
+class TestDaySummary:
+    def test_one_days_model_calls_over_every_app(self):
+        chat_record(app="jewels", time="2026-11-20T23:00:00.000")  # the day before: not counted
+        chat_record(app="jewels", time="2026-11-21T08:00:00.000")
+        chat_record(app="jewels", time="2026-11-21T09:30:00.000", response={"finish_reason": "length"})
+        chat_record(app="textbot", time="2026-11-21T09:45:00.000", error="TimeoutError: slow", response=None, usage=None)
+        records.save({**records.start("tool", app="better-pixels"), "time": "2026-11-21T09:50:00.000", "seconds": 1.0})
+        at = records.milliseconds
+        assert records.day_summary("2026-11-21") == {
+            "day": "2026-11-21", "calls": 3, "errors": 1, "cut_off": 1,
+            "tokens": {"prompt": 20, "completion": 10, "cached": 8}, "seconds": 6.0,
+            "apps": [{"name": "textbot", "calls": 1, "last": at("2026-11-21T09:45:00.000")},  # latest first
+                     {"name": "jewels", "calls": 2, "last": at("2026-11-21T09:30:00.000")}],
+            "latest": {"app": "better-pixels", "ts": at("2026-11-21T09:50:00.000")}}  # any record counts here, a tool run too
+
+    def test_today_by_default_and_a_quiet_day_still_says_when_the_latest_was(self):
+        chat_record(app="textbot", time="2026-11-21T11:00:00.000")
+        assert records.day_summary() == {
+            "day": date.today().isoformat(), "calls": 0, "errors": 0, "cut_off": 0,
+            "tokens": {"prompt": 0, "completion": 0, "cached": 0}, "seconds": 0,
+            "apps": [], "latest": {"app": "textbot", "ts": records.milliseconds("2026-11-21T11:00:00.000")}}
+
+    def test_with_no_records_at_all(self):
+        summary = records.day_summary()
+        assert (summary["calls"], summary["apps"], summary["latest"]) == (0, [], None)
 
 
 class TestSummarize:

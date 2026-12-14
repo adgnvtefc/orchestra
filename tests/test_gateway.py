@@ -11,6 +11,7 @@ import httpx2
 import openai
 import pytest
 
+from orchestra import records
 from orchestra.interfaces import gateway
 from tests.fakes import INCOMPLETE_TOOL_CALL, FakeClient, call, failed, reply, use_model
 from tests.test_claude_cli import asks, claude, gets, result, script, started  # noqa: F401 (claude is a fixture)
@@ -122,6 +123,39 @@ class TestHealth:
     def test_other_gets_are_not_found(self, serve, path):
         url, _ = serve()
         assert get(url, path)[0] == 404
+
+
+class TestTile:
+    """GET /api/tile: today's numbers as JSON, for monitor-hub."""
+
+    def test_needs_no_key_and_holds_nothing_a_call_said(self, serve, orchestra_dir):
+        url, _ = serve([reply("forty-two")])
+        post(url)
+        with urllib.request.urlopen(url + "/api/tile", timeout=10) as response:
+            assert (response.status, response.headers["Content-Type"]) == (200, "application/json")
+            text = response.read().decode()
+        tile = json.loads(text)
+        assert (tile["calls"], [app["name"] for app in tile["apps"]], tile["latest"]["app"]) == (1, ["textbot"], "textbot")
+        assert tile == records.day_summary()
+        assert "6 times 7" not in text and "forty-two" not in text
+
+    def test_a_damaged_log_is_an_error_not_a_wrong_number(self, serve, orchestra_dir):
+        url, _ = serve([reply("42")])
+        post(url)
+        log = next((orchestra_dir / "textbot" / "log").glob("*.jsonl"))
+        log.write_text(log.read_text() + '{"half\n')
+        with pytest.raises(urllib.error.HTTPError) as failed_request:
+            urllib.request.urlopen(url + "/api/tile", timeout=10)
+        assert failed_request.value.code == 500 and b": not a record" in failed_request.value.read()
+
+    def test_monitor_hubs_questions_arent_logged(self, serve, capfd):
+        url, _ = serve([reply("42")])
+        health(url)
+        urllib.request.urlopen(url + "/api/tile", timeout=10).read()
+        post(url)
+        log = capfd.readouterr().err
+        assert "POST /textbot/v1/chat/completions" in log
+        assert "/health" not in log and "/api/tile" not in log
 
 
 class TestChat:
