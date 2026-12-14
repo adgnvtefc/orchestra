@@ -5,7 +5,7 @@
     GET  /<app>/v1/models                       the models on offer: the model server's own list, then
                                                 Claude's (not a call: nothing to record); clients like
                                                 chaos check it first
-    GET  /health                                "ok" (for monitor-hub)
+    GET  /health                                "ok", or "issues: ..." after a call failed (for monitor-hub)
 
 An app uses the gateway exactly like the model server, with one change, its base URL:
 
@@ -109,8 +109,8 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 60
 
     def do_GET(self):
-        if self.path == "/health":  # no key: monitor-hub only needs to know the gateway is up
-            self._send(200, b"ok", "text/plain")
+        if self.path == "/health":  # no key: it says only whether the gateway is doing its job
+            self._send(200, self.server.health().encode(), "text/plain")
             return
         self.ephemeral = is_ephemeral(self.path)
         try:
@@ -136,12 +136,27 @@ class Handler(BaseHTTPRequestHandler):
         except Refused as refused:
             self._refuse(refused)
         except MissingAPIKey as error:  # the gateway's own setup is broken, not the request
+            self._note(500)
             self._refuse(Refused(500, str(error), "server_error"))
         except Exception as error:  # the model call failed; chat() has already recorded it
             status, error_object = error_response(error)
+            self._note(status)
             self._send_error(status, error_object)
         else:
+            self._note(200)
             self._send_json(200, reply.raw, {"X-Orchestra-Record": reply.id} if reply.id else {})
+
+    def _note(self, status: int):
+        """Remember how this call ended, for /health: a 5xx is the gateway (or the model behind
+        it) failing at its job, a 200 is it working again. A request the gateway refused (4xx)
+        is the caller's mistake and changes nothing. An ephemeral call leaves no trace, so not
+        this one either."""
+        if self.ephemeral:
+            return
+        if status >= 500:
+            self.server.failed = status
+        elif status < 400:
+            self.server.failed = None
 
     def log_request(self, code="-", size="-"):
         """One line per request (method, path, status; never content), except ephemeral ones:
@@ -197,6 +212,12 @@ class Server(ThreadingHTTPServer):
     # 5 callers at once had connections reset (found by the 8-thread test). oMLX takes 8 at a
     # time; this leaves room for many more waiting.
     request_queue_size = 64
+    failed: int | None = None  # the status of the last call, if it failed (5xx) and none has worked since
+
+    def health(self) -> str:
+        """What /health answers, in monitor-hub's words: "ok", or "issues: <reason>" when the
+        gateway is up but its last call failed. Only a status code: never anything from a call."""
+        return f"issues: the last call failed with a {self.failed}" if self.failed else "ok"
 
 
 def make_server(port: int = DEFAULT_PORT) -> Server:

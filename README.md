@@ -314,7 +314,7 @@ client = OpenAI(base_url="http://127.0.0.1:8001/textbot/v1", api_key=OMLX_API_KE
 | | |
 |---|---|
 | **Port** | `8001` (`$PORT`), on `127.0.0.1` only: this Mac, not the network |
-| **Endpoints** | `POST /<app>/v1/chat/completions`; `POST /<app>/ephemeral/v1/chat/completions` (recorded nowhere, not even in the gateway's log); `GET /<app>/v1/models` (the server's list, not recorded); `GET /health` → `ok` |
+| **Endpoints** | `POST /<app>/v1/chat/completions`; `POST /<app>/ephemeral/v1/chat/completions` (recorded nowhere, not even in the gateway's log); `GET /<app>/v1/models` (the server's list, not recorded); `GET /health` → `ok`, or `issues: ...` after a call failed |
 | **Key** | the model server's own (`OMLX_API_KEY`), so it lets in exactly who oMLX would |
 | **Request** | `model`, `messages`, and optionally `temperature`, `max_tokens`, `tools`; `metadata` (kept with the record, not sent to the model); `stream` only `false`. Anything else is refused (400), never silently dropped |
 | **Response** | the model server's, unchanged; the record's id in the `X-Orchestra-Record` header |
@@ -333,8 +333,11 @@ launchd/install.sh             # starts it now and at every login; restarts it i
 The LaunchAgent (`com.hanmo.orchestra-gateway`) runs `uv run orchestra gateway` in
 `~/projects/harness` with `PORT=8001`, and logs each request (method, path, status; never
 content) to `~/.orchestra/orchestra-gateway/gateway.log`. The script also makes `~/.orchestra`
-owner-only. After installing, add it to monitor-hub's `SERVICES`:
-`{ port: 8001, name: 'orchestra gateway', path: '/health' }`.
+owner-only. monitor-hub watches it (port 8001 in its `SERVICES`).
+
+`/health` needs no key and says whether the gateway is doing its job: `ok`, or
+`issues: the last call failed with a 502` (any 5xx) until a call works again. Only the status is
+kept, nothing from the call. Refused requests (4xx) and ephemeral calls don't change it.
 
 ## Reading the records: `orchestra log`
 

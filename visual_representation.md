@@ -537,7 +537,11 @@ sequenceDiagram
     Note over C,G: a failed call is recorded with its error, then passed on:<br/>the server's own status (a 200 with only an error: 500),<br/>502 unreachable, 504 timeout
 ```
 
-- **Port 8001** (`$PORT`), on `127.0.0.1` only. `GET /health` answers `ok`, for monitor-hub.
+- **Port 8001** (`$PORT`), on `127.0.0.1` only.
+- **`GET /health`** is for monitor-hub and needs no key. It answers `ok`, or `issues: the last call failed
+  with a 502` when the gateway is up but its last call failed (any 5xx), until a call works again. A
+  request the gateway refused (4xx) is the caller's mistake and changes nothing, and an ephemeral call
+  leaves no trace here either.
 - **Always on** through launchd (`launchd/install.sh`): started at login, restarted if it stops.
 - **`GET /<app>/v1/models`** passes on the server's model list (not a model call: not recorded), because
   clients like chaos check it before they start.

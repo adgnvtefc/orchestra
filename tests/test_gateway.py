@@ -40,6 +40,13 @@ def serve(monkeypatch):
         server.server_close()
 
 
+def health(url):
+    """What the gateway's /health says. It must answer 200 either way."""
+    with urllib.request.urlopen(url + "/health", timeout=10) as response:
+        assert response.status == 200
+        return response.read().decode()
+
+
 def post(url, path=PATH, body=BODY, key=KEY, raw=None):
     """POST to the gateway; returns (status, headers, parsed JSON body)."""
     data = raw if raw is not None else json.dumps(body).encode()
@@ -67,8 +74,44 @@ def get(url, path, key=KEY):
 class TestHealth:
     def test_ok(self, serve):
         url, _ = serve()
-        with urllib.request.urlopen(url + "/health", timeout=10) as response:
-            assert (response.status, response.read()) == (200, b"ok")
+        assert health(url) == "ok"
+
+    def test_issues_after_a_call_fails_until_one_works(self, serve):
+        request = httpx2.Request("POST", "http://127.0.0.1:8000/v1/chat/completions")
+        url, _ = serve([openai.APIConnectionError(request=request), reply("42")])
+        assert post(url)[0] == 502
+        assert health(url) == "issues: the last call failed with a 502"  # still a 200: it's up, its job is failing
+        assert post(url)[0] == 200
+        assert health(url) == "ok"
+
+    def test_a_refused_request_is_the_callers_mistake_not_an_issue(self, serve):
+        request = httpx2.Request("POST", "http://127.0.0.1:8000/v1/chat/completions")
+        url, _ = serve([openai.APIConnectionError(request=request)])
+        post(url)
+        assert post(url, body={"model": "m"})[0] == 400  # refused before any call: says nothing about the gateway
+        assert health(url) == "issues: the last call failed with a 502"
+        assert post(url, key="wrong")[0] == 401
+        assert health(url) == "issues: the last call failed with a 502"
+
+    def test_an_ephemeral_call_leaves_no_trace_here_either(self, serve):
+        request = httpx2.Request("POST", "http://127.0.0.1:8000/v1/chat/completions")
+        url, _ = serve([openai.APIConnectionError(request=request), openai.APIConnectionError(request=request), reply("42")])
+        ephemeral = "/textbot/ephemeral/v1/chat/completions"
+        assert post(url, path=ephemeral)[0] == 502
+        assert health(url) == "ok"  # its failure isn't remembered
+        post(url)
+        assert post(url, path=ephemeral)[0] == 200
+        assert health(url) == "issues: the last call failed with a 502"  # nor does its success clear one
+
+    def test_the_gateways_own_key_missing_is_an_issue(self, serve, monkeypatch):
+        url, _ = serve()
+
+        def missing(key):
+            raise gateway.MissingAPIKey("OMLX_API_KEY is not set")
+
+        monkeypatch.setattr(gateway, "accepts_key", missing)
+        assert post(url)[0] == 500
+        assert health(url) == "issues: the last call failed with a 500"
 
     def test_needs_no_key_and_calls_no_model(self, serve):
         url, fake = serve()
