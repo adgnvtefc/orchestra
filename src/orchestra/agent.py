@@ -33,6 +33,8 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
     "cut_off"). Nothing is printed here: everything that
     happens is reported to the tracer, and interfaces show it by listening to that.
     """
+    # The agent file's optional `max_tokens` caps each model call: a model that thinks without end is
+    # stopped there, and the turn ends as "cut_off" instead of running for minutes.
     max_steps = config["max_steps"]
     tools = toolset.schemas()  # same list every turn, which keeps the prompt cache hitting
 
@@ -50,7 +52,8 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
         # run_tool and web matter to Claude only: it runs its tools during this call (_run_during),
         # and `web` (the agent file's `web: true`) says whether it may also search the web itself.
         reply = chat(app=session.app, model=config["model"], messages=session.messages,
-                     temperature=config["temperature"], tools=tools, session=session.id, symphony=session.symphony,
+                     temperature=config["temperature"], max_tokens=config.get("max_tokens"), tools=tools,
+                     session=session.id, symphony=session.symphony,
                      ephemeral=session.ephemeral,
                      run_tool=partial(_run_during, toolset, session, tracer, step), web=config.get("web"))
         tracer.model_call(step, reply)

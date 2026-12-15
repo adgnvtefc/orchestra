@@ -87,6 +87,15 @@ class TestTurns:
         assert (body["answer"], body["outcome"]) == ("", "cut_off")
         assert [m["role"] for m in messages("ana", body["session"])] == ["system", "user"]  # never part of the conversation
 
+    def test_the_agent_files_max_tokens_caps_each_call(self, serve, project):
+        from pathlib import Path
+        agent = Path(project) / "agents" / "helper.md"
+        agent.write_text(agent.read_text().replace("max_steps: 3", "max_steps: 3\nmax_tokens: 900"))
+        url, fake = serve([reply("Hello.")])
+        opened(url)
+        post(url, f"{BASE}/ana/sessions", {"agent": "helper", "project": project, "message": "hi"})
+        assert fake.requests[0]["max_tokens"] == 900
+
     def test_unknown_symphony_session_or_project(self, serve, project):
         url, _ = serve([reply("Hello.")])
         assert post(url, f"{BASE}/nobody/sessions", {"agent": "helper", "project": project, "message": "hi"})[0] == 404
