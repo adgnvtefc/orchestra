@@ -5,6 +5,11 @@
     GET  /<app>/v1/models                       the models on offer: the model server's own list, then
                                                 Claude's (not a call: nothing to record); clients like
                                                 chaos check it first
+    POST /<app>/symphonies                      {"name", "agents", "conductor"}: make the symphony if it isn't there
+    POST /<app>/symphonies/<name>/sessions      {"agent", "project", "message"}: a new session, and its first turn
+    POST /<app>/symphonies/<name>/sessions/<id>/turns   {"message"}: one more turn
+    POST /<app>/symphonies/<name>/sessions/<id>/notes   {"text"}: a message added without a turn
+                                                (hosting.py: sessions that run here, for apps that aren't Python)
     GET  /health                                "ok", or "issues: ..." after a call failed (for monitor-hub)
     GET  /api/tile                              today's numbers as JSON, for monitor-hub's tile: no key, nothing from a call
 
@@ -27,7 +32,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from orchestra import records
+from orchestra import hosting, records
 from orchestra.calls import chat
 from orchestra.providers import MissingAPIKey, accepts_key, error_response, models, omlx
 
@@ -45,6 +50,8 @@ ACCEPTED = (*REQUIRED, *OPTIONS, "metadata", "stream")
 # /<app>[/ephemeral]/v1/<endpoint>: the one place that knows the gateway's URL format
 _PATH = re.compile(r"/([^/]+)(/ephemeral)?/v1/(chat/completions|models)")
 _METHODS = {"chat/completions": "POST", "models": "GET"}
+# /<app>/symphonies[/<name>/sessions[/<id>/turns|notes]]: the sessions hosting.py runs
+_HOSTED = re.compile(r"/([^/]+)/symphonies(?:/([^/]+)/sessions(?:/([^/]+)/(turns|notes))?)?")
 
 
 class Refused(Exception):
@@ -102,6 +109,31 @@ def chat_arguments(body: bytes) -> dict:
             **{key: data[key] for key in OPTIONS if key in data}}
 
 
+def is_hosted(path: str) -> bool:
+    """Whether `path` is one of the symphony paths."""
+    return bool(_HOSTED.fullmatch(path.split("?", 1)[0]))
+
+
+def hosted(path: str, body: bytes) -> dict:
+    """What a POST to one of the symphony paths answers. The body's fields are the hosting
+    function's own arguments, so a missing or extra one is refused (400)."""
+    app, name, session_id, what = _HOSTED.fullmatch(path.split("?", 1)[0]).groups()
+    try:
+        data = json.loads(body)
+        if not isinstance(data, dict):
+            raise ValueError("the body must be a JSON object")
+        records.check_app(app)
+        if name is None:
+            return hosting.open_symphony(app, **data)
+        if session_id is None:
+            return hosting.start(app, name, **data)
+        return (hosting.turn if what == "turns" else hosting.note)(app, name, session_id, **data)
+    except FileNotFoundError as missing:
+        raise Refused(404, str(missing), "not_found") from None
+    except (ValueError, TypeError) as wrong:  # TypeError: a field the function doesn't take, or one missing
+        raise Refused(400, str(wrong)) from None
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "orchestra-gateway"
     ephemeral = False  # set from the path first thing: then this request leaves no trace, not even a log line
@@ -137,6 +169,11 @@ class Handler(BaseHTTPRequestHandler):
         self.ephemeral = is_ephemeral(self.path)
         try:
             self._check_key()  # first: someone without the key learns nothing, not even which paths exist
+            if is_hosted(self.path):  # a symphony session's request: its turn runs here, in this process
+                answer = hosted(self.path, self._body())
+                self._note(200)
+                self._send_json(200, answer)
+                return
             app, _, _ = parse_path("POST", self.path)
             arguments = chat_arguments(self._body())
             reply = chat(app=app, ephemeral=self.ephemeral, **arguments)

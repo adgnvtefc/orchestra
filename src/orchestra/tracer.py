@@ -11,6 +11,7 @@ only references and facts no record has (why: docs/decisions.md, 2026-10-24):
     model_call   step, record   the chat record holds the request, response, usage
     tool_run     step, record   the tool record holds approval, result, timing
     turn_end     turn, outcome (and error, if it crashed)
+    note         text           a message added between turns, with no model call (Conversation.note)
 
 Anything derivable isn't stored: token totals are sums over the records, a turn's time
 is turn_end's time minus turn_start's, its answer is the last model call's response.
@@ -56,11 +57,13 @@ def count_turns(path: Path) -> int:
 def read_turns(path: Path) -> list[dict]:
     """A session's trace at `path`, read back as its turns, in order (none if there's no trace):
 
-        {"turn", "task", "started", "outcome", "error", "steps"}
+        {"turn", "task", "started", "outcome", "error", "steps", "notes"}
 
     `outcome` is turn_end's ("answered", "max_steps", "crashed", ...), or None for a turn with
     no turn_end (still running, or killed). `steps` are its model calls and tool runs in the
     order they happened: {"kind": "model_call" or "tool_run", "record": the record's id}.
+    `notes` are the messages added after it and before the next turn: {"time", "text"}. (A note
+    added before a session's first turn belongs to no turn, and isn't in this list.)
     """
     turns: list[dict] = []
     if not path.exists():
@@ -70,11 +73,13 @@ def read_turns(path: Path) -> list[dict]:
             kind = event["event"]
             if kind == "turn_start":
                 turns.append({"turn": event["turn"], "task": event["task"], "started": event["time"],
-                              "outcome": None, "error": None, "steps": []})
+                              "outcome": None, "error": None, "steps": [], "notes": []})
             elif kind in ("model_call", "tool_run") and turns:
                 turns[-1]["steps"].append({"kind": kind, "record": event["record"]})
             elif kind == "turn_end" and turns:
                 turns[-1].update(outcome=event["outcome"], error=event.get("error"))
+            elif kind == "note" and turns:
+                turns[-1]["notes"].append({"time": event["time"], "text": event["text"]})
     return turns
 
 
@@ -155,8 +160,13 @@ class Tracer:
         name, arguments = call["function"]["name"], call["function"]["arguments"]
         self.event("tool_run", step=step, record=record_id, live={"name": name, "arguments": arguments, "result": result})
 
+    def note(self, text: str) -> None:
+        """A message was added to the session between turns. Nothing else records it, so the
+        trace holds its text."""
+        self.event("note", text=text)
+
     def finish(self, outcome: str) -> None:
-        """turn_end for a turn that ended normally: outcome is "answered" or "max_steps"."""
+        """turn_end for a turn that ended without crashing: "answered", "max_steps", or "cut_off"."""
         self._end(outcome=outcome)
 
     def _end(self, **fields) -> None:

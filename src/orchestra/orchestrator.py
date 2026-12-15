@@ -85,6 +85,26 @@ class Conversation:
             answer = run_agent(task, self.session, self.agent, self.toolset, tracer)
         return TurnResult(answer, tracer.summary)
 
+    def note(self, text: str) -> None:
+        """Add a message to the session without running a turn: something that happened outside
+        it, which its later turns should know ("Sent Tue 8:00 AM: gym"). No model is called.
+        It's kept as the agent's own message, and the trace gets a "note" line so the session's
+        history shows it in order. In a symphony it waits its turn like a turn does, so it can
+        never land in the middle of one."""
+        if not text.strip():
+            raise ValueError("a note needs some text")
+        if self.session.symphony:
+            with Symphony.open(self.session.symphony, app=self.session.app).turn_lock():
+                self._note(text)
+        else:
+            self._note(text)
+
+    def _note(self, text: str) -> None:
+        self.session.append({"role": "assistant", "content": text})
+        if not self.session.ephemeral:
+            with Tracer(self.session.trace_path) as tracer:
+                tracer.note(text)
+
     def repair(self) -> None:
         """After a turn was interrupted: make the history valid to send again."""
         self.session.repair()
@@ -262,6 +282,7 @@ def build_toolset(
     context = ToolContext(
         workspace=session.workspace, env=session.environment_variables, sandbox=sandbox.with_rules(session.sandbox_rules),
         folders=folders, links=links, folders_dir=session.folders_dir if folders else None,
+        session=session.id, symphony=session.symphony,
     )
     return Toolset(tools, Policy(approver), context, project.tools())
 

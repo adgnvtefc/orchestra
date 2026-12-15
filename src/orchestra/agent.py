@@ -29,7 +29,8 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
     everything it needs and never goes looking for settings itself. (Reaching the model
     is chat()'s business, and the provider's: the loop never sees a client.)
 
-    Return the model's final text answer. Nothing is printed here: everything that
+    Return the model's final text answer ("" if it was cut off: the turn's outcome is then
+    "cut_off"). Nothing is printed here: everything that
     happens is reported to the tracer, and interfaces show it by listening to that.
     """
     max_steps = config["max_steps"]
@@ -58,6 +59,12 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
         # we add next have something to point back to. (Reply.message leaves reasoning out.)
         # With Claude, the tools already ran: reply.messages holds those calls and results too,
         # and then the answer, so the next turn shows it what it read.
+        # Cut off by max_tokens with no tool asked for: what came back can be the model's unfinished
+        # thinking (docs/for-apps.md). It's never handed on as the answer, and never becomes part
+        # of the conversation; the record of the call still holds it.
+        if reply.finish_reason == "length" and not reply.tool_calls:
+            tracer.finish("cut_off")
+            return ""
         for message in reply.messages:
             session.append(message)
 

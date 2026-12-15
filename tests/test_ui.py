@@ -453,3 +453,12 @@ class TestRefusals:
         assert status == 403 and "Describe" not in page
         assert get(url, "/jewels", host="localhost:8002")[0] == 200
         assert get(url, "/health", host="evil.example")[0] == 200  # says nothing about what's held
+
+
+def test_a_sessions_page_shows_notes_added_between_turns():
+    from orchestra.interfaces import pages
+    turn = {"turn": 1, "task": "hi", "started": "2026-12-15T08:00:00", "outcome": "answered", "error": None, "steps": [],
+            "notes": [{"time": "2026-12-16T08:00:01.000", "text": "Sent Wed 8:00 AM: gym"}]}
+    meta = {"id": "s1", "agent": "helper", "created": "2026-12-15T08:00:00", "symphony": None}
+    html = pages.session("remind", ["remind"], meta, [turn], {})
+    assert "note · 2026-12-16 08:00" in html and "Sent Wed 8:00 AM: gym" in html

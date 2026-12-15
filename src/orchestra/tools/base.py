@@ -95,6 +95,10 @@ class ToolContext:
     # With folders: where bash runs. It holds a shortcut to each folder, by name, so a path the
     # file tools take ("content/plan.md") is the same path in a command (shell.py makes them).
     folders_dir: Path | None = None
+    # Which session the call belongs to, and its symphony (None outside one). For an app's own
+    # tools: they learn who they're working for from here, never from the model's arguments.
+    session: str | None = None
+    symphony: str | None = None
 
     def command_env(self) -> dict[str, str]:
         """The environment shell commands run with: see command_env(). With named folders, each

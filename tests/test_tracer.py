@@ -262,7 +262,7 @@ class TestReadTurns:
         one, two, three = read_turns(path)
         assert one == {"turn": 1, "task": "first", "started": "t1", "outcome": "answered", "error": None,
                        "steps": [{"kind": "model_call", "record": "chat_1"}, {"kind": "tool_run", "record": "tool_1"},
-                                 {"kind": "model_call", "record": "chat_2"}]}
+                                 {"kind": "model_call", "record": "chat_2"}], "notes": []}
         assert (two["outcome"], two["error"], two["steps"]) == ("crashed", "RuntimeError: x", [])
         assert (three["task"], three["outcome"]) == ("third", None)
 

@@ -300,6 +300,9 @@ def _turn(app: str, turn: dict, by_id: dict[str, dict]) -> str:
             blocks.append(_tool_step(record, by_id.get(record["parent"]), f"{took} · {link}"))
     if turn["error"]:
         blocks.append(f'<div class="block bad"><span class=label>The turn crashed</span><pre>{e(turn["error"])}</pre></div>')
+    for note in turn["notes"]:  # added after this turn with no model call (Conversation.note)
+        when = note["time"][:16].replace("T", " ")
+        blocks.append(f'<div class="block quiet"><span class=label>note · {e(when)}</span><pre class=words>{e(note["text"])}</pre></div>')
     return f"<h2>Turn {turn['turn']} {_turn_pill(turn['outcome'])}</h2>" + "".join(blocks)
 
 
