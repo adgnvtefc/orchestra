@@ -803,6 +803,31 @@ sequenceDiagram
 
 ---
 
+## 17. Symphony sessions for apps that aren't Python
+
+subroutiner runs on the Mac's own Python 3.9 and can't import orchestra, so the always-on
+gateway runs its sessions (`hosting.py`). One HTTP call is one turn.
+
+```
+ the app (any language)                    the gateway (orchestra's process)                 the model
+ ──────────────────────                    ─────────────────────────────────                 ─────────
+ POST /<app>/symphonies ────────────────►  open_symphony: make it if it isn't there
+ POST .../<name>/sessions ──────────────►  start: new_conversation(agent, project, symphony)
+   {"agent", "project", "message"}           └─ turn ──► run_agent ──────────────────────►  chat()
+                                                          │  the model asks for a tool  ◄────┘
+                                                          ▼
+ the app's own server  ◄── HTTP ────────  the app's tools.py, loaded from "project",
+   (checks the call, does the work)        runs here; told context.session, context.symphony
+        │ result ────────────────────────► back to the model, until it answers
+ ◄──────────────────────────────────────  {"session", "answer", "outcome"}
+ POST .../sessions/<id>/turns ──────────►  turn: resume the session, one more turn
+ POST .../sessions/<id>/notes ──────────►  note: append a message, no model call
+   {"text": "Sent Tue 8:00 AM: gym"}         (waits for the symphony's turn lock; trace gets a "note" line)
+```
+
+- `outcome`: `answered`, or `cut_off` / `max_steps` when there is no answer to use.
+- An app reaches only its own sessions: the path's app and symphony must be the session's.
+
 ## Not built yet
 
 What's planned, in rough order. Each becomes a diagram change when it lands.

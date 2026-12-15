@@ -134,6 +134,7 @@ YAML settings between `---` lines, then the system prompt:
 model: Qwen3.8-27B-MLX-8bit      # required: model name on the server
 temperature: 0.6                 # required
 max_steps: 20                    # required: model calls per turn before giving up
+max_tokens: 1500                 # optional: a cap on each model call; a reply cut off there ends the turn as "cut_off"
 tools:                           # optional: tools this agent may use (none if absent)
   - read_file
   - write_file
@@ -310,6 +311,11 @@ uv run orchestra gateway                 # http://127.0.0.1:8001 (or $PORT, or -
 ```python
 client = OpenAI(base_url="http://127.0.0.1:8001/textbot/v1", api_key=OMLX_API_KEY)   # any OpenAI client
 ```
+
+It also runs **symphony sessions** for apps that can't use orchestra as a library: open a
+symphony, start a session, take a turn, add a note with no model call
+(`POST /<app>/symphonies...`; `src/orchestra/hosting.py`, and `docs/for-apps.md` for the calls).
+The session's turn, and the app's `tools.py`, run inside the gateway's process.
 
 | | |
 |---|---|
@@ -507,6 +513,7 @@ uv run pytest -m live         # also run real tasks against the model server
 ```
 
 ## Changelog
+- 12/15: the gateway runs symphony sessions for apps over HTTP (subroutiner is the first), a note can be added to a session with no model call, a tool is told its session and symphony, an agent file can cap its model calls with `max_tokens`, and a cut-off reply ends a turn as "cut_off" with no answer.
 - 10/25: added a lot of tracking updates. roll back if bad.
 - 10/22: added functionality to import harness as library to external projects. NOTE: functionality as library has not been explicitly human tested yet. NOTE 2: TO NUKE CHANGES ROLLBACK TO LAST NON LIBRARY RELATED COMMIT.
 - 10/21: added sessions, traces, chats, refactors for scalability

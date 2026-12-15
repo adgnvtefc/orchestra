@@ -104,7 +104,10 @@ call can't be looked at or trained on later.
 `max_tokens`, and if that happened while it was still thinking, oMLX returns the unfinished
 thinking as `content` (with no `reasoning`): all 9 cut-off calls recorded by 2026-11-21 were
 like that. Don't show or send that content; treat it as a failure (jewels falls back to the
-idea as written) or ask again with a higher `max_tokens`.
+idea as written) or ask again with a higher `max_tokens`. In an agent's turn orchestra does this
+for you: the turn's outcome is `"cut_off"`, its answer is `""`, and the cut-off text never joins
+the conversation. An agent file may set `max_tokens:` to cap each of its model calls, so a model
+that thinks without end stops there instead of running for minutes.
 
 **Sessions in a symphony** (a long-lived folder many sessions share: requirements R8):
 
@@ -126,6 +129,34 @@ session is done: that deletes its scratch. Links point outside orchestra
 `open_link`, and a folder link is a folder for their file tools too. One session's turn runs at a
 time; another waits. `new_conversation(..., ephemeral=True)` keeps and records nothing, and in a
 symphony can read everything but change nothing; call `conv.end()` to remove it.
+
+**Symphony sessions without Python: the gateway runs them.** An app in another language, or on
+an older Python, asks the always-on gateway to run its sessions. The session's turn runs inside
+the gateway; the app gets the answer back. Same key as every gateway call.
+
+```bash
+G=http://127.0.0.1:8001/myapp/symphonies; H="Authorization: Bearer $OMLX_API_KEY"
+# make the symphony if it isn't there (safe to repeat)
+curl $G -H "$H" -d '{"name": "ana", "agents": ["helper"], "conductor": "# Ana\n..."}'
+# a new session, and its first turn. project: the full path of the app's folder, the one with agents/
+curl $G/ana/sessions -H "$H" -d '{"agent": "helper", "project": "/Users/me/projects/myapp", "message": "hi"}'
+#   -> {"session": "2026-12-15T02-38-09_helper_6e34", "answer": "...", "outcome": "answered"}
+# one more turn of that session
+curl $G/ana/sessions/<id>/turns -H "$H" -d '{"message": "and then?"}'
+# a message added to the session with no model call
+curl $G/ana/sessions/<id>/notes -H "$H" -d '{"text": "Sent Tue 8:00 AM: gym"}'
+```
+
+- `outcome` is `"answered"`, or why there is no answer to use: `"cut_off"` (above), `"max_steps"`.
+  Use `answer` only when it is `"answered"`.
+- **A note** is for something that happened outside the session which its later turns should
+  know. It is kept as the agent's own message, shows in the session's history in order, and
+  waits its turn like a turn does. As a library: `conv.note("...")`.
+- **The app's own tools** come from `tools.py` in that project folder, as always, and run inside
+  the gateway's process, not the app's. A tool that needs the app calls it over HTTP. Each tool
+  is told where it runs: `context.session` (the session's id) and `context.symphony` (its
+  name). Decide who a call is for from those, never from the model's arguments.
+- An app can only reach its own sessions: a session id under another app's name is a 404.
 
 ### Asking Claude instead of the local model
 
