@@ -832,7 +832,7 @@ gateway runs its sessions (`hosting.py`). One HTTP call is one turn.
 
 What's planned, in rough order. Each becomes a diagram change when it lands.
 
-- **textbot and chaos through the gateway.** (jewels and better-pixels already use `chat()`.)
+- **chaos through the gateway.** (jewels and better-pixels use `chat()`; textbot and subroutiner use the gateway's symphony sessions.)
 - **The agent builder** (R26): models, skills, tools, and prompts put together into agents, versioned.
 - **Symphony follow-ups:** several sessions at once.
 - **The UI, always on and doing things:** it has no sign-in, so always on it would show every prompt to any account on this Mac. It stays hand-started until it has one; later, starting a session from the page.

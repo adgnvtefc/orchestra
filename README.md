@@ -491,8 +491,8 @@ always comes from the folder the session was created in).
 - **The gateway doesn't stream yet** (`stream: true` is refused with a 400). No app needs it today.
 - **A call that times out is retried** (the SDK's default), so a stuck call takes up to about
   30 minutes to fail. Open question Q10 in `docs/requirements.md`.
-- **Model calls that bypass orchestra:** chaos (its own client) and textbot (until its
-  `OMLX_BASE_URL` points at the gateway).
+- **Model calls that bypass orchestra:** chaos (its own client). textbot's stopped on 2026-12-18:
+  each person's chat is a session in their symphony, run by the gateway.
 - **In a symphony session, a folder path stops working in bash after a `cd`:** bash runs in a folder of
   shortcuts to the session's folders, so `content/plan.md` works as it does for the file tools, but
   after `cd code` a `../content/plan.md` doesn't (a shortcut's `..` is the real folder's parent). Each

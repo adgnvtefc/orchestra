@@ -26,7 +26,7 @@ they're kept working, not extended, until an app needs them.
 | R33 | **The gateway runs symphony sessions for apps that aren't Python** (subroutiner, on the Mac's Python 3.9): open a symphony, start a session, take a turn, each one HTTP call. The app's `tools.py` runs in the gateway, and each tool is told its session and symphony. | done 2026-12-15 |
 | R34 | **A note**: a message added to a session with no model call (`conv.note()`, or the gateway's `/notes`), for something that happened outside it: a reminder going out, a change someone confirmed. It shows in the session's history in order. | done 2026-12-15 |
 | R35 | **A cut-off reply is never an agent's answer.** The turn ends as `cut_off` with no answer, and the cut-off text stays out of the conversation. An agent file's `max_tokens` caps each call, so endless thinking stops there. | done 2026-12-15 |
-| R17 | **Coverage:** every model call my apps make goes through orchestra (jewels, textbot, chaos). | 🟡 jewels and better-pixels (`chat()`). textbot's and chaos's own code ran through the gateway unchanged (2026-11-21); switching each is one setting (`OMLX_BASE_URL`), not done yet |
+| R17 | **Coverage:** every model call my apps make goes through orchestra (jewels, textbot, chaos). | 🟡 jewels and better-pixels (`chat()`). textbot since 2026-12-18: each person's chat is a session in their symphony, run by the gateway (R33). chaos's own code ran through the gateway unchanged (2026-11-21); switching it is one setting (`OMLX_BASE_URL`), not done yet |
 
 ## Entry points: three layers, each usable on its own
 
@@ -133,6 +133,9 @@ Decided 2026-11-21:
   it and go unrecorded.
 - **Q8 (direction). In textbot, each contact is a symphony,** referring to that contact's
   iMessage history rather than storing a copy (R18). Details wait until symphonies are built.
+  **Decided 2026-12-18:** the chat is kept, as one session in the person's symphony, beside their
+  reminders' sessions ("i dont mind recording. sessions are recorded in imessage anyway"). The
+  session grows without limit until compaction exists, which is the next thing to build.
 
 Decided 2026-11-22 (workshopped together; replaces Q9):
 
@@ -161,16 +164,16 @@ Replaces the plan in [state-and-direction.md](state-and-direction.md). One commi
    slowest call took 83 s of the 600 s timeout, and `max_tokens` is already a `chat()` option.
    **Except when a reply is cut off while thinking:** then the unfinished thinking *is* the
    `content` (all 9 cut-off calls). Documented for apps (for-apps.md) rather than guessed at
-   in code; textbot sends cut-off content as a text (flagged).
+   in code; textbot sent cut-off content as a text until 2026-12-18 (a cut-off turn now has no answer: R35).
    Also found: a late oMLX failure arrives as a 200 with only `{"error": ...}`; the provider
    now raises `ServerError` with the server's words (this was tonight's chaos crash).
    What was missing: retries existed but were the SDK's hidden default. Now set explicitly
    (2, as before) and documented. **Open:** timeouts are retried too, so a stuck call takes up
    to ~30 minutes to fail (Q10).
 3. ✅ The gateway (R15): built, tested (live too), and ready to be always on (`launchd/`).
-4. 🟡 textbot through the gateway (R17): verified with its own `ask_model`, unchanged; switching it
-   is `OMLX_BASE_URL=http://127.0.0.1:8001/textbot/v1` where it's started. Decide first: it sends
-   cut-off replies (the model's unfinished thinking) as texts.
+4. ✅ textbot through orchestra (R17), 2026-12-18: not by pointing its client at the gateway, but as a
+   session per person in their symphony (textbot's `chat.py`). A cut-off turn has no answer, so
+   unfinished thinking is no longer sent as a text.
 5. ✅ Ephemeral `chat()` (R5), and on the gateway (Q6). Ephemeral sessions: with symphonies.
 6. Symphonies (R8, R18–R25), in small steps; see the build steps below.
 7. ✅ `orchestra log`: read records back (totals per app, an app's latest records, one record).
