@@ -111,14 +111,14 @@ class TestRequests:
             ]
         )
         sent = [r["messages"] for r in client.requests]
-        for earlier, later in zip(sent, sent[1:]):
+        for earlier, later in zip(sent, sent[1:], strict=False):
             assert later[: len(earlier)] == earlier
             assert len(later) > len(earlier)
 
 
 class TestToolRoundTrip:
     def test_assistant_turn_then_tool_result(self):
-        tc = call("echo", {"text": "hi"}, id="call_abc")
+        tc = call("echo", {"text": "hi"}, call_id="call_abc")
         _, client = run([reply(tool_calls=[tc]), reply("done")])
         history = client.requests[1]["messages"]
 
@@ -129,7 +129,7 @@ class TestToolRoundTrip:
         assert tool_result == {"role": "tool", "tool_call_id": "call_abc", "content": "hi"}
 
     def test_every_tool_call_gets_exactly_one_reply_in_order(self):
-        calls = [call("echo", {"text": t}, id=f"id_{t}") for t in ("a", "b", "c")]
+        calls = [call("echo", {"text": t}, call_id=f"id_{t}") for t in ("a", "b", "c")]
         _, client = run([reply(tool_calls=calls), reply("done")])
         results = [m for m in client.requests[1]["messages"] if m["role"] == "tool"]
         assert [(m["tool_call_id"], m["content"]) for m in results] == [("id_a", "a"), ("id_b", "b"), ("id_c", "c")]
@@ -244,7 +244,7 @@ class TestTracing:
 
     def test_tool_run_points_at_its_record(self, orchestra_dir):
         tracer, session = Tracer(), new_session()
-        run([reply(tool_calls=[call("echo", {"text": "hey"}, id="call_9")]), reply("done")], tracer=tracer, session=session)
+        run([reply(tool_calls=[call("echo", {"text": "hey"}, call_id="call_9")]), reply("done")], tracer=tracer, session=session)
         event = tracer.events[2]
         assert set(event) == {"event", "time", "step", "record"}  # a reference, no copies
         asked, tool, answered = read_log(orchestra_dir, "orchestra-test")

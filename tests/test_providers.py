@@ -3,6 +3,7 @@ every call uses, and send() makes one call and translates the answer into plain 
 (calls.chat() records it)."""
 
 import httpx2
+from typing import ClassVar
 import openai
 import pytest
 
@@ -80,7 +81,7 @@ class TestClient:
 
 
 class TestSend:
-    REQUEST = {"model": "m", "messages": [{"role": "user", "content": "x"}], "temperature": 0.5}
+    REQUEST: ClassVar[dict] = {"model": "m", "messages": [{"role": "user", "content": "x"}], "temperature": 0.5}
 
     def send(self, client):
         """send(), with `client` (a scripted FakeClient) as oMLX's client."""
@@ -111,7 +112,7 @@ class TestSend:
         assert "usage" not in raw and "service_tier" not in raw  # nothing the server didn't send
 
     def test_tool_calls_are_plain_dicts(self):
-        wanted = call("bash", {"command": "ls"}, id="call_1")
+        wanted = call("bash", {"command": "ls"}, call_id="call_1")
         answer = self.send(FakeClient([reply(tool_calls=[wanted])]))
         assert (answer["tool_calls"], answer["finish_reason"]) == ([wanted], "tool_calls")
 

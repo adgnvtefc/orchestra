@@ -69,7 +69,7 @@ _RECORD_ID = re.compile(r"[a-z]+_(\d{4}-\d\d-\d\d)T\d\d-\d\d-\d\d_[0-9a-f]+")
 _write_lock = threading.Lock()
 
 
-def start(kind: str, *, app: str, metadata: dict | None = None, parent: str | None = None,
+def start(kind: str, *, app: str, metadata: dict | None = None, parent: str | None = None,  # noqa: PLR0913 (each input is a named field of the record)
           session: str | None = None, symphony: str | None = None) -> dict:
     """A new record's envelope, before the work it records starts.
 

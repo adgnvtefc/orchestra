@@ -1,5 +1,7 @@
 """chat(): one model call, made and recorded together."""
 
+from typing import ClassVar
+
 import pytest
 
 from orchestra.providers import omlx
@@ -29,7 +31,7 @@ class TestReply:
         assert result.seconds >= 0
 
     def test_tool_calls_are_plain_dicts(self):
-        wanted = call("bash", {"command": "ls"}, id="call_1")
+        wanted = call("bash", {"command": "ls"}, call_id="call_1")
         result = ask(FakeClient([reply(tool_calls=[wanted])]))
         assert result.tool_calls == [wanted]
         assert result.finish_reason == "tool_calls"
@@ -158,7 +160,7 @@ def test_a_server_error_in_a_200_is_recorded_with_the_servers_words(orchestra_di
 
 class TestImages:
     PHOTO = "data:image/jpeg;base64," + "A" * 65536
-    WITH_PHOTO = [{"role": "user", "content": [{"type": "text", "text": "What is this?"},
+    WITH_PHOTO: ClassVar[list] = [{"role": "user", "content": [{"type": "text", "text": "What is this?"},
                                                {"type": "image_url", "image_url": {"url": PHOTO}}]}]
 
     def test_the_model_gets_the_image_and_the_record_doesnt_keep_it(self, orchestra_dir):

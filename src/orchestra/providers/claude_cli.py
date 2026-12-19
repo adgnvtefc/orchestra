@@ -63,7 +63,7 @@ class ClaudeError(Exception):
     long, it reported an error, or it started with tools it shouldn't have."""
 
 
-class NotSupported(ClaudeError):
+class NotSupported(ClaudeError):  # noqa: N818 (the guide for apps names it; an app may catch it)
     """The request asks for something Claude can't do through the command."""
 
 

@@ -39,7 +39,7 @@ class Decision:
     refusal: str | None  # None: the call may run. Otherwise the message the model gets instead.
 
 
-class NobodyToAsk(Exception):
+class NobodyToAskError(Exception):
     """Raised by an @asks_human approver that finds no person to ask (no terminal attached).
     Policy then refuses the call the way deny_all would, and records it as auto-deny."""
 
@@ -95,6 +95,6 @@ class Policy:
         human = getattr(self.approver, "asks_human", False)
         try:
             refusal = self.approver(tool.name, arguments)
-        except NobodyToAsk:
+        except NobodyToAskError:
             human, refusal = False, deny_all(tool.name, arguments)
         return Decision(f"{'human' if human else 'auto'}-{'deny' if refusal else 'allow'}", refusal)

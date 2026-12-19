@@ -14,7 +14,6 @@ from orchestra import chat, orchestrator, records
 from orchestra.providers import claude_cli
 from orchestra.symphony import Symphony
 from tests.test_claude_cli import claude_agent
-from tests.test_orchestrator import agents_dir  # noqa: F401 (a fixture)
 
 pytestmark = pytest.mark.live
 

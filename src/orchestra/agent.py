@@ -104,7 +104,7 @@ def _compact_if_long(session: Session, config: dict, reply, tracer: Tracer, step
         tracer.compaction(step, did)
 
 
-def _run_during(toolset: Toolset, session: Session, tracer: Tracer, step: int, call: dict, parent: str | None) -> str:
+def _run_during(toolset: Toolset, session: Session, tracer: Tracer, step: int, call: dict, parent: str | None) -> str:  # noqa: PLR0913 (what one tool run is recorded with)
     """Run a tool the model called in the middle of its model call, and report it to the tracer.
     Only Claude does this: chat() calls this for each tool it wants, with the model call's record
     id as `parent`, while the loop above is still waiting for that call's reply. So in the trace

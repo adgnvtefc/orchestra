@@ -4,8 +4,6 @@ A scripted FakeClient stands in for the model (its replies are the summaries), a
 context window is set by hand: 1,000 tokens, so the limit is 500.
 """
 
-import json
-
 import pytest
 
 from orchestra import compaction, providers
@@ -116,11 +114,11 @@ class TestTheRule:
 class TestToolCallsStayWhole:
     def test_a_tool_call_among_the_oldest_keeps_its_results_and_one_among_the_newest_keeps_its_call(self, session, monkeypatch):
         session.append({"role": "user", "content": "m1"})
-        session.append({"role": "assistant", "content": None, "tool_calls": [call("echo", {"text": "a"}, id="c1"), call("echo", {"text": "b"}, id="c2")]})
+        session.append({"role": "assistant", "content": None, "tool_calls": [call("echo", {"text": "a"}, call_id="c1"), call("echo", {"text": "b"}, call_id="c2")]})
         session.append({"role": "tool", "tool_call_id": "c1", "content": "result a"})  # the 3rd oldest
         session.append({"role": "tool", "tool_call_id": "c2", "content": "result b"})  # the 4th: kept too
         talk(session, 6, start=5)
-        session.append({"role": "assistant", "content": None, "tool_calls": [call("echo", {"text": "c"}, id="c3"), call("echo", {"text": "d"}, id="c4")]})
+        session.append({"role": "assistant", "content": None, "tool_calls": [call("echo", {"text": "c"}, call_id="c3"), call("echo", {"text": "d"}, call_id="c4")]})
         session.append({"role": "tool", "tool_call_id": "c3", "content": "result c"})  # the 3rd newest
         session.append({"role": "tool", "tool_call_id": "c4", "content": "result d"})
         session.append({"role": "assistant", "content": "done"})
@@ -134,7 +132,7 @@ class TestToolCallsStayWhole:
 
     def test_tool_calls_in_the_summarized_part_are_written_out_for_the_summary(self, session, monkeypatch):
         talk(session, 3)
-        session.append({"role": "assistant", "content": None, "tool_calls": [call("read_file", {"path": "plan.md"}, id="c1")]})
+        session.append({"role": "assistant", "content": None, "tool_calls": [call("read_file", {"path": "plan.md"}, call_id="c1")]})
         session.append({"role": "tool", "tool_call_id": "c1", "content": "the plan's text"})
         talk(session, 4, start=6)
         client = use_model(monkeypatch, FakeClient([reply("read the plan")]))
@@ -172,7 +170,7 @@ class TestStillTooLong:
 
     def test_the_newest_message_keeps_its_tool_call(self, session):
         talk(session, 8)
-        session.append({"role": "assistant", "content": None, "tool_calls": [call("echo", {"text": "x" * 600}, id="c1")]})
+        session.append({"role": "assistant", "content": None, "tool_calls": [call("echo", {"text": "x" * 600}, call_id="c1")]})
         session.append({"role": "tool", "tool_call_id": "c1", "content": "y" * 600})
         state = compaction._fit(session.messages, {"head": [4, 4], "summary": None, "upto": 8, "folded": 4, "times": 1}, 1)
         assert state["upto"] == 9  # the call and its result, together
@@ -210,7 +208,7 @@ class TestInATurn:
 
     def test_a_tool_using_turn_is_compacted_between_its_steps(self, session, monkeypatch, fake_tools):
         talk(session, 10)
-        client = use_model(monkeypatch, FakeClient([reply(tool_calls=[call("echo", {"text": "hi"}, id="c1")], usage=BIG),
+        client = use_model(monkeypatch, FakeClient([reply(tool_calls=[call("echo", {"text": "hi"}, call_id="c1")], usage=BIG),
                                                     reply("the summary"), reply("done")]))
         toolset = Toolset(["echo"], NO_HUMAN, ToolContext(workspace=session.dir, sandbox=Unsandboxed()))
         config = {"model": "test-model", "temperature": 0.3, "max_steps": 3, "system_prompt": "SYSTEM"}

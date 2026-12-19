@@ -160,7 +160,7 @@ def available() -> bool:
     return sys.platform == "darwin" and SANDBOX_EXEC.is_file()
 
 
-def seatbelt_profile(workspace: Path, *, home: Path, network: bool, readable: tuple[Path, ...] = (),
+def seatbelt_profile(workspace: Path, *, home: Path, network: bool, readable: tuple[Path, ...] = (),  # noqa: PLR0913 (each input is a named list of folders or a switch)
                      writable: tuple[Path, ...] = (), read_only: tuple[Path, ...] = ()) -> str:
     """The sandbox-exec rules, in its own Scheme-like language. When rules overlap, the last
     matching one wins: so each "deny broadly" is followed by its "allow these exceptions".

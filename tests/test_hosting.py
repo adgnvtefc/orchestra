@@ -10,7 +10,7 @@ from orchestra.session import Session
 from orchestra.symphony import Symphony
 from orchestra.tracer import read_turns
 from tests.fakes import call, reply
-from tests.test_gateway import post, serve  # noqa: F401 (serve is a fixture)
+from tests.test_gateway import post
 
 APP = "remind"
 BASE = f"/{APP}/symphonies"

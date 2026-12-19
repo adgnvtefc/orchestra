@@ -121,7 +121,7 @@ class Conversation:
             self.session.clear_scratch()
 
 
-def new_conversation(
+def new_conversation(  # noqa: PLR0913 (the public call: each input is a named option)
     agent_name: str = "base",
     *,
     app: str,

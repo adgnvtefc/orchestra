@@ -36,7 +36,7 @@ class ServerError(Exception):
         super().__init__(f"{error.get('message')} ({error.get('code')})")
 
 
-class MissingAPIKey(Exception):
+class MissingAPIKey(Exception):  # noqa: N818 (the guide for apps names it; an app may catch it)
     """The model server's API key isn't set. An ordinary exception, so a program using the
     harness can catch it; only an interface (the CLI) decides to exit over it."""
 

@@ -11,7 +11,7 @@ import pytest
 from orchestra import orchestrator, records
 from orchestra.interfaces import ui
 from tests.fakes import FakeClient, call, reply, use_model
-from tests.test_orchestrator import YES, agents_dir, write_agent  # noqa: F401 (agents_dir is a fixture)
+from tests.test_orchestrator import YES, write_agent
 from tests.test_records import chat_record
 
 
@@ -217,7 +217,7 @@ def worked(agents_dir, monkeypatch, tmp_path):
     turn 1 runs bash then answers; turn 2 answers at once. Returns the conversation."""
     write_agent(agents_dir, "builder", tools=["bash"])
     use_model(monkeypatch, FakeClient([
-        reply(tool_calls=[call("bash", {"command": "echo hello"}, id="c1")], reasoning="I should look first."),
+        reply(tool_calls=[call("bash", {"command": "echo hello"}, call_id="c1")], reasoning="I should look first."),
         reply("It printed hello.", reasoning="Now I know."),
         reply("Yes, twice."),
     ]))

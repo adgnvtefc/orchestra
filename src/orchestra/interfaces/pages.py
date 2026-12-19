@@ -369,7 +369,7 @@ def symphonies(app: str, apps: list[str], rows: list[dict]) -> str:
     return page(f"{app} symphonies", apps, f"<h1>{e(app)}</h1>{_tabs(app, 'symphonies')}{body}", app)
 
 
-def symphony(app: str, apps: list[str], name: str, agents: list[str], created: str, conductor: str,
+def symphony(app: str, apps: list[str], name: str, agents: list[str], created: str, conductor: str,  # noqa: PLR0913 (one input per part of the page)
              files: list[tuple[str, bool]], links: list[dict], session_rows: list[dict]) -> str:
     """One symphony: its guide (CONDUCTOR.md, whole), its content files, its links, its sessions.
     `files`: (path inside content/, whether agents can only read it). `links`: as Symphony.links

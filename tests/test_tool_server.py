@@ -41,8 +41,8 @@ def post(server, message, secret=None, raw=None, headers=None):
         return error.code, None
 
 
-def ask(server, method, params=None, id=1):
-    return post(server, {"jsonrpc": "2.0", "id": id, "method": method, **({"params": params} if params is not None else {})})
+def ask(server, method, params=None, request_id=1):
+    return post(server, {"jsonrpc": "2.0", "id": request_id, "method": method, **({"params": params} if params is not None else {})})
 
 
 class TestProtocol:
@@ -76,7 +76,7 @@ class TestProtocol:
         assert post(server, {"jsonrpc": "2.0", "method": "notifications/initialized"}) == (202, None)
 
     def test_a_method_it_doesnt_have(self, server):
-        _, reply = ask(server, "server/discover", id="probe")
+        _, reply = ask(server, "server/discover", request_id="probe")
         assert reply == {"jsonrpc": "2.0", "id": "probe", "error": {"code": -32601, "message": "no such method: server/discover"}}
 
     def test_get_is_not_allowed(self, server):

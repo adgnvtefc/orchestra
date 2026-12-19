@@ -135,8 +135,8 @@ class TestContext:
     def test_each_toolset_works_in_its_own_workspace(self, tmp_path):
         a, b = tmp_path / "a", tmp_path / "b"
         a.mkdir(), b.mkdir()
-        Toolset(["write_file"], NO_HUMAN, ToolContext(a, sandbox=Unsandboxed())).execute("write_file", '{"path": "f.txt", "content": "A"}').result
-        Toolset(["write_file"], NO_HUMAN, ToolContext(b, sandbox=Unsandboxed())).execute("write_file", '{"path": "f.txt", "content": "B"}').result
+        Toolset(["write_file"], NO_HUMAN, ToolContext(a, sandbox=Unsandboxed())).execute("write_file", '{"path": "f.txt", "content": "A"}')
+        Toolset(["write_file"], NO_HUMAN, ToolContext(b, sandbox=Unsandboxed())).execute("write_file", '{"path": "f.txt", "content": "B"}')
         assert (a / "f.txt").read_text() == "A"
         assert (b / "f.txt").read_text() == "B"
 
@@ -198,7 +198,7 @@ class TestExecuteEnforcesPolicy:
 
     def test_approver_sees_parsed_arguments(self, ctx, fake_tools):
         policy = self.policy(True)
-        Toolset(["guarded"], policy, ctx).execute("guarded", '{"target": "x"}').result
+        Toolset(["guarded"], policy, ctx).execute("guarded", '{"target": "x"}')
         assert policy.asked == [("guarded", {"target": "x"})]
 
 
@@ -216,7 +216,7 @@ class TestExecuteEnforcesPolicy:
 
     def test_unknown_tool_is_rejected_before_asking(self, ctx, fake_tools):
         policy = self.policy(True)
-        Toolset(["echo"], policy, ctx).execute("guarded", '{"target": "x"}').result
+        Toolset(["echo"], policy, ctx).execute("guarded", '{"target": "x"}')
         assert policy.asked == []
 
     def test_real_bash_respects_policy(self, ctx, workspace):

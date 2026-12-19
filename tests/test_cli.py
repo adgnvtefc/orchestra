@@ -2,10 +2,10 @@
 
 import pytest
 
-from orchestra import config, orchestrator
+from orchestra import orchestrator
 from orchestra.interfaces import cli
 from orchestra.config import Project
-from orchestra.policy import Decision, NobodyToAsk, Policy, approve_all, deny_all
+from orchestra.policy import Decision, NobodyToAskError, Policy, approve_all, deny_all
 from orchestra.tools import REGISTRY
 from orchestra.sandbox import Unsandboxed, default_sandbox
 from tests.fakes import FakeClient, reply, use_model
@@ -45,7 +45,7 @@ class TestTerminalApprover:
         # No terminal is the same situation as unattended: the policy refuses as deny_all
         # would, and records it as auto-deny, not as a person's answer (test_policy.py).
         answer_prompt(EOFError)
-        with pytest.raises(NobodyToAsk):
+        with pytest.raises(NobodyToAskError):
             cli.terminal_approver("bash", {"command": "ls"})
 
     def test_no_terminal_through_the_policy(self, answer_prompt):
@@ -356,7 +356,7 @@ class TestProjectTools:
         assert client.requests[1]["messages"][-1]["content"] == "sunny in Paris"
 
     def test_resume_finds_them(self, project, monkeypatch, typed, sessions_dir):
-        client = self.weather_then_answer(monkeypatch)
+        self.weather_then_answer(monkeypatch)
         typed("weather in Paris?")
         cli.main(["chat"])
         (session_dir,) = list(sessions_dir.iterdir())

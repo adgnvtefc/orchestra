@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from orchestra import config, orchestrator
+from orchestra import orchestrator
 from orchestra.interfaces import cli
 from orchestra.session import INTERRUPTED
 from orchestra.tools import REGISTRY, Tool
@@ -110,7 +110,7 @@ class TestNewChat:
 
 
 class TestSurvivingProblems:
-    def test_ctrl_c_mid_turn_repairs_and_continues(self, agents_dir, sessions_dir, typed, model, monkeypatch, capsys):
+    def test_ctrl_c_mid_turn_repairs_and_continues(self, agents_dir, sessions_dir, typed, model, monkeypatch, capsys):  # noqa: PLR0913 (six fixtures, each one used)
         # A tool that gets "Ctrl-C'd" while running leaves its call unanswered in the history.
         def interrupted(ctx) -> str:
             raise KeyboardInterrupt
@@ -118,7 +118,7 @@ class TestSurvivingProblems:
         monkeypatch.setitem(REGISTRY, "slow", Tool(fn=interrupted, schema=_schema("slow"), permission="allow"))
         write_agent(agents_dir, tools=("slow",))
         typed("start something slow", "never mind, say hi")
-        client = model(reply(tool_calls=[call("slow", {}, id="c1")]), reply("hi"))
+        client = model(reply(tool_calls=[call("slow", {}, call_id="c1")]), reply("hi"))
         cli.main(["chat"])
 
         assert "(turn interrupted)" in capsys.readouterr().out
@@ -200,8 +200,9 @@ class TestResume:
             cli.main(["chat", "--resume", "no-such-session"])
         assert "no session 'no-such-session'" in capsys.readouterr().err
 
+    @pytest.mark.usefixtures("agents_dir")
     @pytest.mark.parametrize("flag", [["--agent", "base"], ["--workspace", "."], ["--environment", "none"]])
-    def test_fixed_settings_cannot_change(self, agents_dir, sessions_dir, typed, model, flag, capsys):
+    def test_fixed_settings_cannot_change(self, sessions_dir, typed, model, flag, capsys):
         session = self.start_chat(typed, model, sessions_dir, "first")
         with pytest.raises(SystemExit):
             cli.main(["chat", "--resume", session.name, *flag])

@@ -29,6 +29,7 @@ knows the server.
 
 import json
 import re
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -54,7 +55,7 @@ _METHODS = {"chat/completions": "POST", "models": "GET"}
 _HOSTED = re.compile(r"/([^/]+)/symphonies(?:/([^/]+)/sessions(?:/([^/]+)/(turns|notes))?)?")
 
 
-class Refused(Exception):
+class RefusedError(Exception):
     """A request the gateway answers with an error before any model call: (status, message)."""
 
     def __init__(self, status: int, message: str, kind: str = "invalid_request_error"):
@@ -72,39 +73,39 @@ def is_ephemeral(path: str) -> bool:
 def parse_path(method: str, path: str) -> tuple[str, bool, str]:
     """(app, ephemeral, endpoint) for a request: POST /<app>/v1/chat/completions ->
     (<app>, False, "chat/completions"), GET /<app>/ephemeral/v1/models -> (<app>, True, "models").
-    Refused (404) for anything else, including the right path with the wrong method."""
+    RefusedError (404) for anything else, including the right path with the wrong method."""
     match = _PATH.fullmatch(path.split("?", 1)[0])
     if not match or _METHODS[match[3]] != method:
-        raise Refused(404, f"no such endpoint: {method} {path} (try POST /<app>/v1/chat/completions)", "not_found")
+        raise RefusedError(404, f"no such endpoint: {method} {path} (try POST /<app>/v1/chat/completions)", "not_found")
     try:
         records.check_app(match[1])
     except ValueError as error:
-        raise Refused(404, str(error), "not_found") from None
+        raise RefusedError(404, str(error), "not_found") from None
     return match[1], match[2] is not None, match[3]
 
 
 def chat_arguments(body: bytes) -> dict:
-    """An OpenAI chat-completions body as chat()'s keyword arguments (all but app). Refused (400) if
+    """An OpenAI chat-completions body as chat()'s keyword arguments (all but app). RefusedError (400) if
     it isn't one, or asks for something the gateway can't do faithfully."""
     try:
         data = json.loads(body)
     except ValueError:
-        raise Refused(400, "the body isn't valid JSON") from None
+        raise RefusedError(400, "the body isn't valid JSON") from None
     if not isinstance(data, dict):
-        raise Refused(400, "the body must be a JSON object")
+        raise RefusedError(400, "the body must be a JSON object")
     unsupported = sorted(set(data) - set(ACCEPTED))
     if unsupported:
-        raise Refused(400, f"unsupported: {', '.join(unsupported)}. The gateway accepts {', '.join(ACCEPTED)}")
+        raise RefusedError(400, f"unsupported: {', '.join(unsupported)}. The gateway accepts {', '.join(ACCEPTED)}")
     if data.get("stream"):
-        raise Refused(400, "streaming isn't supported by the gateway yet: send stream: false")
+        raise RefusedError(400, "streaming isn't supported by the gateway yet: send stream: false")
     missing = [key for key in REQUIRED if key not in data]
     if missing:
-        raise Refused(400, f"missing: {', '.join(missing)}")
+        raise RefusedError(400, f"missing: {', '.join(missing)}")
     if not isinstance(data["model"], str) or not isinstance(data["messages"], list):
-        raise Refused(400, "model must be a string and messages a list")
+        raise RefusedError(400, "model must be a string and messages a list")
     metadata = data.get("metadata")
     if metadata is not None and not isinstance(metadata, dict):
-        raise Refused(400, "metadata must be an object")
+        raise RefusedError(400, "metadata must be an object")
     return {"model": data["model"], "messages": data["messages"], "metadata": metadata,
             **{key: data[key] for key in OPTIONS if key in data}}
 
@@ -129,9 +130,9 @@ def hosted(path: str, body: bytes) -> dict:
             return hosting.start(app, name, **data)
         return (hosting.turn if what == "turns" else hosting.note)(app, name, session_id, **data)
     except FileNotFoundError as missing:
-        raise Refused(404, str(missing), "not_found") from None
+        raise RefusedError(404, str(missing), "not_found") from None
     except (ValueError, TypeError) as wrong:  # TypeError: a field the function doesn't take, or one missing
-        raise Refused(400, str(wrong)) from None
+        raise RefusedError(400, str(wrong)) from None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -156,10 +157,10 @@ class Handler(BaseHTTPRequestHandler):
             self._check_key()
             parse_path("GET", self.path)
             listed = models()
-        except Refused as refused:
+        except RefusedError as refused:
             self._refuse(refused)
         except MissingAPIKey as error:
-            self._refuse(Refused(500, str(error), "server_error"))
+            self._refuse(RefusedError(500, str(error), "server_error"))
         except Exception as error:  # the model server didn't answer
             self._send_error(*error_response(error))
         else:
@@ -177,11 +178,11 @@ class Handler(BaseHTTPRequestHandler):
             app, _, _ = parse_path("POST", self.path)
             arguments = chat_arguments(self._body())
             reply = chat(app=app, ephemeral=self.ephemeral, **arguments)
-        except Refused as refused:
+        except RefusedError as refused:
             self._refuse(refused)
         except MissingAPIKey as error:  # the gateway's own setup is broken, not the request
             self._note(500)
-            self._refuse(Refused(500, str(error), "server_error"))
+            self._refuse(RefusedError(500, str(error), "server_error"))
         except Exception as error:  # the model call failed; chat() has already recorded it
             status, error_object = error_response(error)
             self._note(status)
@@ -197,9 +198,9 @@ class Handler(BaseHTTPRequestHandler):
         this one either."""
         if self.ephemeral:
             return
-        if status >= 500:
+        if status >= HTTPStatus.INTERNAL_SERVER_ERROR:  # 5xx: the gateway's job failed
             self.server.failed = status
-        elif status < 400:
+        elif status < HTTPStatus.BAD_REQUEST:  # under 400: it worked
             self.server.failed = None
 
     def log_request(self, code="-", size="-"):
@@ -213,23 +214,23 @@ class Handler(BaseHTTPRequestHandler):
         header = self.headers.get("Authorization", "")
         key = header[len("Bearer "):] if header.startswith("Bearer ") else ""
         if not key or not accepts_key(key):
-            raise Refused(401, "invalid API key: use the model server's key", "authentication_error")
+            raise RefusedError(401, "invalid API key: use the model server's key", "authentication_error")
 
     def _body(self) -> bytes:
         try:
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
-            raise Refused(411, "a Content-Length header is required") from None
+            raise RefusedError(411, "a Content-Length header is required") from None
         if length < 0:
-            raise Refused(400, "Content-Length can't be negative")
+            raise RefusedError(400, "Content-Length can't be negative")
         if length > MAX_BODY:
-            raise Refused(413, f"the body is over {MAX_BODY:,} bytes")
+            raise RefusedError(413, f"the body is over {MAX_BODY:,} bytes")
         try:
             return self.rfile.read(length)
         except TimeoutError:  # the client stopped sending (Handler.timeout): it's the request that failed
-            raise Refused(408, f"the body didn't arrive within {self.timeout} seconds") from None
+            raise RefusedError(408, f"the body didn't arrive within {self.timeout} seconds") from None
 
-    def _refuse(self, refused: Refused):
+    def _refuse(self, refused: RefusedError):
         self._send_error(refused.status, {"message": refused.message, "type": refused.kind})
 
     def _send_error(self, status: int, error_object: dict):

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from orchestra import config, orchestrator
+from orchestra import orchestrator
 from orchestra.config import Project
 from orchestra.policy import deny_all
 from orchestra.tools import Toolset
@@ -14,15 +14,6 @@ from tests.test_records import read_log
 from tests.fakes import FakeClient, always, call, reply, use_model
 
 YES = lambda name, arguments: None  # an approver that approves everything (tests only)
-
-
-@pytest.fixture
-def agents_dir(tmp_path, monkeypatch):
-    """A temp agents/ folder the orchestrator reads from, plus a FakeClient it builds."""
-    directory = tmp_path / "agents"
-    directory.mkdir()
-    monkeypatch.chdir(tmp_path)  # a temp project: its agents/ is found by walking up from here
-    return directory
 
 
 def write_agent(directory, name, tools=None, prompt="Test prompt."):

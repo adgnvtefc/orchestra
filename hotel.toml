@@ -1,0 +1,48 @@
+# hotel.toml lists the test suites this application runs.
+#
+#   hotel test          run the fast tier (what runs every time edits are finished)
+#   hotel test --full   run every suite, including slow end-to-end ones
+#   hotel test NAME     run one suite
+#   hotel list          show the suites and where each comes from
+#   hotel add / edit    add a test, or change one (the old version is kept)
+#   hotel helpers       add or change files every test in a suite can use
+
+[hotel]
+# What happens when a check fails in an automatic run (AI agent finishing, git commit):
+#   "block"  = the agent is sent back to fix it / the commit is stopped
+#   "report" = failures are shown, nothing is stopped
+on_fail = "block"
+# In "block" mode, how many times in a row an AI agent is sent back before it may stop anyway.
+max_attempts = 3
+
+[[suite]]
+name = "python-lint"    # shared: hotel's rules for Python
+tier = "fast"
+
+[[suite]]
+name = "python-tests"   # shared: `pytest -q`, the whole suite except the tests that need the real model
+tier = "fast"
+
+[[suite]]
+name = "secrets"        # shared: no key, phone number, email address or home-folder path in the repo
+tier = "fast"
+
+# A suite can be defined right here with its own commands:
+#
+# [[suite]]
+# name = "unit"
+# tier = "fast"
+# [[suite.check]]
+# name = "tests"
+# run = "npm test"
+#
+# An end-to-end suite can start the app, wait until it answers, test it, then stop it:
+#
+# [[suite]]
+# name = "smoke"
+# use = "http-smoke"          # a shared suite that ships with hotel
+# tier = "full"
+# env = { HOTEL_SMOKE_URLS = "http://localhost:3000/" }
+# [suite.service]
+# start = "npm run dev"
+# ready_url = "http://localhost:3000/"

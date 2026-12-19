@@ -4,7 +4,7 @@ import pytest
 
 from orchestra.interfaces.cli import terminal_approver
 from orchestra.policy import (
-    Decision, NobodyToAsk, Policy, approve_all, asks_human, deny_all, require_sandbox_for_auto_approval,
+    Decision, NobodyToAskError, Policy, approve_all, asks_human, deny_all, require_sandbox_for_auto_approval,
 )
 from orchestra.sandbox import Unsandboxed
 from orchestra.tools import Tool
@@ -69,7 +69,7 @@ class TestWhoDecided:
     def test_nobody_to_ask_is_an_automatic_refusal(self):
         @asks_human
         def no_terminal(name, arguments):
-            raise NobodyToAsk
+            raise NobodyToAskError
 
         decision = Policy(no_terminal).check(make_tool("bash", "ask"), {})
         assert decision == Decision("auto-deny", deny_all("bash", {}))

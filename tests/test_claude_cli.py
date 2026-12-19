@@ -6,6 +6,7 @@ import stat
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -14,55 +15,10 @@ from orchestra.providers import claude_cli
 from orchestra.providers.claude_cli import ClaudeError, NotSupported
 from orchestra.symphony import Symphony
 from orchestra.tracer import read_turns
-from tests.fakes import FakeClient, reply, use_model
-from tests.test_orchestrator import YES, agents_dir  # noqa: F401 (agents_dir is a fixture)
+from tests.fakes import asks, FakeClient, gets, printed, reply, result, started, use_model
+from tests.test_orchestrator import YES
 
 ASK = {"model": "claude:sonnet", "messages": [{"role": "user", "content": "What is 2 + 2?"}]}
-
-
-def started(tools=("WebFetch", "WebSearch"), connectors=()):
-    """The command's first event: what it started with."""
-    return {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5", "tools": list(tools), "mcp_servers": list(connectors)}
-
-
-def result(text="4", **changes):
-    """The command's last event: the answer and what the call used."""
-    return {
-        "type": "result", "subtype": "success", "is_error": False, "result": text, "stop_reason": "end_turn",
-        "uuid": "abc", "num_turns": 1, "duration_ms": 900, "duration_api_ms": 800, "total_cost_usd": 0.01,
-        "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 10, "outputTokens": 5, "cacheReadInputTokens": 100, "cacheCreationInputTokens": 30}},
-        **changes,
-    }
-
-
-def asks(id, tool, **given):
-    """Claude asking for one of its own tools."""
-    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": tool, "input": given}]}}
-
-
-def gets(id, content, failed=False):
-    """That tool's result, as the command reports it back to Claude."""
-    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": content, "is_error": failed}]}}
-
-
-def printed(*events) -> str:
-    return "\n".join(json.dumps(event) for event in events) + "\n"
-
-
-@pytest.fixture
-def claude(monkeypatch):
-    """Script the command: claude(events...) sets what the next call prints, and claude.calls
-    lists each (command line, prompt) it was run with."""
-    def script(*events):
-        script.output = printed(*events)
-    script.calls = []
-    script(started(), result())
-
-    def run(command, prompt, tool_servers=None):
-        script.calls.append((command, prompt))
-        return script.output
-    monkeypatch.setattr(claude_cli, "run", run)
-    return script
 
 
 def option(command: list[str], name: str) -> str:
@@ -126,7 +82,7 @@ class TestCommand:
 
 
 class TestConversation:
-    TURNS = [{"role": "system", "content": "Be brief."},
+    TURNS: ClassVar[list] = [{"role": "system", "content": "Be brief."},
              {"role": "user", "content": "My favourite number is 41."},
              {"role": "assistant", "content": "Noted."},
              {"role": "user", "content": [{"type": "text", "text": "And my cat is called Pip."}]},
@@ -328,7 +284,7 @@ SERVED = [{"name": "orchestra", "status": "connected"}]
 class TestTools:
     """A request with the caller's tools: served to the command for the length of the call."""
 
-    WITH_TOOLS = {**ASK, "tools": [READ]}
+    WITH_TOOLS: ClassVar[dict] = {**ASK, "tools": [READ]}
 
     def test_without_a_way_to_run_them_they_are_refused(self, claude):
         with pytest.raises(NotSupported, match="only from a caller that runs them"):
@@ -634,13 +590,13 @@ def calling(*calls, answer="done"):
         run.prompts.append(prompt)
         entry = tool_servers["mcpServers"]["orchestra"]
         events = [started(tools=option(command, "--allowedTools").split(","), connectors=SERVED)]
-        for id, tool, arguments in calls:
+        for call_id, tool, arguments in calls:
             request = urllib.request.Request(entry["url"], headers=entry["headers"], method="POST", data=json.dumps(
-                {"jsonrpc": "2.0", "id": id, "method": "tools/call",
-                 "params": {"name": tool, "arguments": arguments, "_meta": {"claudecode/toolUseId": id}}}).encode())
+                {"jsonrpc": "2.0", "id": call_id, "method": "tools/call",
+                 "params": {"name": tool, "arguments": arguments, "_meta": {"claudecode/toolUseId": call_id}}}).encode())
             with urllib.request.urlopen(request, timeout=10) as response:
                 got = json.load(response)["result"]["content"][0]["text"]
-            events += [asks(id, "mcp__orchestra__" + tool, **arguments), gets(id, got)]
+            events += [asks(call_id, "mcp__orchestra__" + tool, **arguments), gets(call_id, got)]
         return printed(*events, result(answer))
     run.commands, run.prompts = [], []
     return run
@@ -657,7 +613,7 @@ class TestSymphonySession:
     one model call, and each runs under the symphony's rules and is recorded, as for a local agent."""
 
     @pytest.fixture
-    def project(self, agents_dir, tmp_path, monkeypatch):  # noqa: F811 (agents_dir is the fixture)
+    def project(self, agents_dir, tmp_path, monkeypatch):
         claude_agent(agents_dir, "reader", ["read_file", "open_link"])
         script(tmp_path, monkeypatch, "exit 0\n")  # the command is "installed"
         monkeypatch.delenv("OMLX_API_KEY", raising=False)  # the local server isn't needed

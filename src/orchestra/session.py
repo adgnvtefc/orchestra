@@ -168,7 +168,7 @@ class Session:
         return count_turns(self.trace_path) + 1
 
     @classmethod
-    def create(
+    def create(  # noqa: PLR0913 (each input is a named fact kept about the session)
         cls,
         root: Path,
         agent: str,

@@ -22,11 +22,11 @@ _ids = itertools.count(1)
 NO_HUMAN = Policy(approver=deny_all)
 
 
-def call(name: str, args: dict | str | None = None, id: str | None = None) -> dict:
+def call(name: str, args: dict | str | None = None, call_id: str | None = None) -> dict:
     """One tool call as the model would send it. `args` may be a raw string, to simulate bad JSON."""
     arguments = args if isinstance(args, str) else json.dumps(args or {})
     return {
-        "id": id or f"call_{next(_ids)}",
+        "id": call_id or f"call_{next(_ids)}",
         "type": "function",
         "function": {"name": name, "arguments": arguments},
     }
@@ -128,3 +128,34 @@ def always(response_factory):
     """An endless reply stream, e.g. always(lambda: reply(tool_calls=[call("echo", {"text": "x"})]))."""
     while True:
         yield response_factory()
+
+
+# --- what the `claude` command prints, one JSON event per line (providers/claude_cli.py reads these)
+
+def started(tools=("WebFetch", "WebSearch"), connectors=()):
+    """The command's first event: what it started with."""
+    return {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5", "tools": list(tools), "mcp_servers": list(connectors)}
+
+
+def result(text="4", **changes):
+    """The command's last event: the answer and what the call used."""
+    return {
+        "type": "result", "subtype": "success", "is_error": False, "result": text, "stop_reason": "end_turn",
+        "uuid": "abc", "num_turns": 1, "duration_ms": 900, "duration_api_ms": 800, "total_cost_usd": 0.01,
+        "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 10, "outputTokens": 5, "cacheReadInputTokens": 100, "cacheCreationInputTokens": 30}},
+        **changes,
+    }
+
+
+def asks(call_id, tool, **given):
+    """Claude asking for one of its own tools."""
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": call_id, "name": tool, "input": given}]}}
+
+
+def gets(call_id, content, failed=False):
+    """That tool's result, as the command reports it back to Claude."""
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": call_id, "content": content, "is_error": failed}]}}
+
+
+def printed(*events) -> str:
+    return "\n".join(json.dumps(event) for event in events) + "\n"

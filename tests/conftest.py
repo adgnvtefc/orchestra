@@ -1,11 +1,15 @@
 """Shared fixtures. pytest loads this file automatically for every test in this folder."""
 
+import threading
+
 import pytest
 
 from orchestra import records
+from orchestra.interfaces import gateway
 from orchestra.providers import claude_cli, omlx
 from orchestra.sandbox import Unsandboxed
 from orchestra.tools import REGISTRY, Tool, ToolContext
+from tests.fakes import FakeClient, printed, result, started, use_model
 
 
 @pytest.fixture
@@ -70,6 +74,49 @@ def no_dotenv(monkeypatch):
     calls = []
     monkeypatch.setattr("orchestra.interfaces.cli.load_dotenv", lambda *args, **kwargs: calls.append(args))
     return calls
+
+
+@pytest.fixture
+def agents_dir(tmp_path, monkeypatch):
+    """A temp agents/ folder the orchestrator reads from, plus a FakeClient it builds."""
+    directory = tmp_path / "agents"
+    directory.mkdir()
+    monkeypatch.chdir(tmp_path)  # a temp project: its agents/ is found by walking up from here
+    return directory
+
+
+@pytest.fixture
+def claude(monkeypatch):
+    """Script the command: claude(events...) sets what the next call prints, and claude.calls
+    lists each (command line, prompt) it was run with."""
+    def script(*events):
+        script.output = printed(*events)
+    script.calls = []
+    script(started(), result())
+
+    def run(command, prompt, tool_servers=None):
+        script.calls.append((command, prompt))
+        return script.output
+    monkeypatch.setattr(claude_cli, "run", run)
+    return script
+
+
+@pytest.fixture
+def serve(monkeypatch):
+    """serve(replies) starts a gateway whose model answers with `replies`; returns (base URL, the fake)."""
+    servers = []
+
+    def start(replies=()):
+        fake = use_model(monkeypatch, FakeClient(replies))
+        server = gateway.make_server(port=0)  # 0: any free port
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()  # quick shutdown
+        servers.append(server)
+        return f"http://127.0.0.1:{server.server_address[1]}", fake
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
 
 
 @pytest.fixture

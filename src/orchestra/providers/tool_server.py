@@ -75,8 +75,8 @@ class ToolServer:
 
     def answer(self, message: dict) -> dict | None:
         """One JSON-RPC message in, its reply out (None for a notification)."""
-        method, id = message.get("method"), message.get("id")
-        if id is None:
+        method, request_id = message.get("method"), message.get("id")
+        if request_id is None:
             return None
         if method == "initialize":
             result = {"protocolVersion": message.get("params", {}).get("protocolVersion"),
@@ -88,8 +88,8 @@ class ToolServer:
         elif method == "tools/call":
             result = self._call(message.get("params", {}))
         else:  # the command also probes for things this server doesn't have
-            return {"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": f"no such method: {method}"}}
-        return {"jsonrpc": "2.0", "id": id, "result": result}
+            return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": f"no such method: {method}"}}
+        return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
     def _call(self, params: dict) -> dict:
         call = {"id": params.get("_meta", {}).get(_CALL_ID) or f"call_{secrets.token_hex(6)}", "type": "function",
@@ -133,5 +133,5 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, format, *args):
+    def log_message(self, *_):
         """Nothing is printed: each tool run is recorded by whoever runs it."""

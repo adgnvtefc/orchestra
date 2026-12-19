@@ -548,18 +548,32 @@ always comes from the folder the session was created in).
   in one second, and 4 hex characters of randomness repeat that often. In real use, two sessions
   of the same agent started in the same second collide about once in 65,000 (the second fails to
   start rather than overwrite the first). Not fixed yet.
-- **One sandbox test fails on this Mac** (`test_tools_can_look_for_config_up_the_tree`): inside
-  the sandbox, `/usr/bin/python3`'s launcher can't write its cache in the temp folder and
-  prints a warning. The command still works; the test sees the extra stderr.
+- **Exempted from hotel's rules,** each on its own line with the reason (`# noqa`):
+  - *Seven functions take more than five inputs:* `chat()` (14), `Session.create()` (10),
+    `new_conversation()` (9), the symphony page (9), `records.start()` (6), `seatbelt_profile()` (6)
+    and `_run_during()` (6). hotel's limit says a function with that many inputs is too big to
+    explain. They were exempted, not redesigned: changing `chat()` changes every app that calls it.
+  - *Two exception names don't end in `Error`:* `MissingAPIKey` and `NotSupported`. The guide for
+    apps names them, so an app may catch them.
+  - *One test takes six fixtures* and uses each.
+- **hotel doesn't run the tests that need the real model** (`uv run pytest -m live`): it has no
+  tier for them yet.
 
 ## Development
 
 ```bash
-uv run pytest                 # the test suite (no model needed; never touches real folders)
+hotel test                    # everything below except the live tests: hotel's rules for Python, the test suite, and the secrets check
+uv run pytest                 # the test suite alone (no model needed; never touches real folders)
 uv run pytest -m live         # also run real tasks against the model server
 ```
 
+[hotel.toml](hotel.toml) lists what `hotel test` runs. hotel is the test runner shared by the
+apps on this Mac (`~/projects/hotel`): its Python rules (no bare numbers in comparisons, no
+unused code, nothing too big to explain) and its secrets check (no key, phone number, email
+address or home-folder path in the repo) are the same for every app.
+
 ## Changelog
+- 12/18: orchestra is on hotel: `hotel test` runs hotel's Python rules, the test suite and the secrets check, and all three pass. The sandbox test that had failed since November passes: a sandboxed `python3` or `git` no longer prints a cache error on every call.
 - 12/18: compaction. A session that grows past half its model's context window is sent as the system prompt, its oldest 3 messages, a summary, and its newest 3. Nothing is deleted. One rule for every session, nothing to set.
 - 12/15: the gateway runs symphony sessions for apps over HTTP (subroutiner is the first), a note can be added to a session with no model call, a tool is told its session and symphony, an agent file can cap its model calls with `max_tokens`, and a cut-off reply ends a turn as "cut_off" with no answer.
 - 10/25: added a lot of tracking updates. roll back if bad.

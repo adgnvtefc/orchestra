@@ -8,37 +8,20 @@ import urllib.error
 import urllib.request
 
 import httpx2
+from typing import ClassVar
 import openai
 import pytest
 
 from orchestra import records
 from orchestra.interfaces import gateway
-from tests.fakes import INCOMPLETE_TOOL_CALL, FakeClient, call, failed, reply, use_model
-from tests.test_claude_cli import asks, claude, gets, result, script, started  # noqa: F401 (claude is a fixture)
+from tests.fakes import asks, call, failed, FakeClient, gets, INCOMPLETE_TOOL_CALL, reply, result, started, use_model
+from tests.test_claude_cli import script
 from tests.test_records import read_log
 
 KEY = FakeClient.api_key
 MESSAGES = [{"role": "user", "content": "6 times 7?"}]
 BODY = {"model": "m", "messages": MESSAGES}
 PATH = "/textbot/v1/chat/completions"
-
-
-@pytest.fixture
-def serve(monkeypatch):
-    """serve(replies) starts a gateway whose model answers with `replies`; returns (base URL, the fake)."""
-    servers = []
-
-    def start(replies=()):
-        fake = use_model(monkeypatch, FakeClient(replies))
-        server = gateway.make_server(port=0)  # 0: any free port
-        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()  # quick shutdown
-        servers.append(server)
-        return f"http://127.0.0.1:{server.server_address[1]}", fake
-
-    yield start
-    for server in servers:
-        server.shutdown()
-        server.server_close()
 
 
 def health(url):
@@ -209,7 +192,7 @@ class TestChat:
 
 
 class TestRefused:
-    """Refused before any model call: the model isn't called and nothing is recorded."""
+    """RefusedError before any model call: the model isn't called and nothing is recorded."""
 
     @pytest.mark.parametrize("key", [None, "", "wrong-key", "test-key-and-more"])
     def test_without_the_servers_key(self, serve, orchestra_dir, key):
@@ -441,7 +424,7 @@ class TestClaude:
     """A model named "claude:<model>" through the gateway: answered by the `claude` command
     (scripted here), recorded like any call, and returned in the shape an OpenAI client expects."""
 
-    BODY = {"model": "claude:sonnet", "messages": MESSAGES}
+    BODY: ClassVar[dict] = {"model": "claude:sonnet", "messages": MESSAGES}
 
     def test_a_call_is_answered_and_recorded(self, serve, claude, orchestra_dir):
         url, fake = serve()

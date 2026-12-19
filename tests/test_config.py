@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from orchestra import config
 from orchestra.config import Project, load_agent_config, resolve_environment, resolve_run_config, resolve_workspace
 from orchestra.environment import EnvironmentSetupError
 

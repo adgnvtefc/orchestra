@@ -25,13 +25,14 @@ from orchestra.config import Project, ProjectToolsError
 from orchestra.interfaces import gateway, ui
 from orchestra.interfaces.wording import count, duration, tokens
 from orchestra.orchestrator import Conversation, new_conversation, resume_conversation, session_exists
-from orchestra.policy import NobodyToAsk, approve_all, asks_human, deny_all, require_sandbox_for_auto_approval
+from orchestra.policy import NobodyToAskError, approve_all, asks_human, deny_all, require_sandbox_for_auto_approval
 from orchestra.providers import MissingAPIKey
 from orchestra.sandbox import Unsandboxed, default_sandbox
 
 # Who the CLI's sessions work for: its sessions and model calls are kept under this app,
 # in ~/.orchestra/orchestra-cli/.
 APP = "orchestra-cli"
+SHOWN_ARGUMENT, SHOWN_RESULT = 300, 200  # how many characters of a tool's argument, and of its result, the terminal shows
 
 
 # this approver is currently only called from within the policy class
@@ -45,12 +46,12 @@ def terminal_approver(name: str, arguments: dict) -> str | None:
     print(f"\n  agent wants to run {name}", file=sys.stderr)
     for key, value in arguments.items():
         text = str(value)
-        print(f"    {key}: {text if len(text) <= 300 else text[:300] + '...'}", file=sys.stderr)
+        print(f"    {key}: {text if len(text) <= SHOWN_ARGUMENT else text[:SHOWN_ARGUMENT] + '...'}", file=sys.stderr)
     print("  allow? [y/N] ", end="", file=sys.stderr, flush=True)
     try:
         answer = input().strip().lower()
     except EOFError:  # no terminal attached (e.g. piped input): nobody to ask, so Policy refuses as deny_all would
-        raise NobodyToAsk from None
+        raise NobodyToAskError from None
     if answer == "y":
         return None
     return f"The user declined this {name} call. Try a different approach or ask the user."
@@ -68,7 +69,7 @@ def show_step(event: dict) -> None:
         return
     print(f"[step {event['step']}] {event['name']}({event['arguments']})", file=sys.stderr)
     result = event["result"]
-    print(f"  -> {result if len(result) <= 200 else result[:200] + '...'}", file=sys.stderr)
+    print(f"  -> {result if len(result) <= SHOWN_RESULT else result[:SHOWN_RESULT] + '...'}", file=sys.stderr)
 
 
 def turn_summary(summary: dict) -> str:
@@ -205,16 +206,8 @@ def main(argv: list[str] | None = None) -> None:
     command = run_cmd if args.command == "run" else chat_cmd
 
     if not getattr(args, "resume", None):  # a new session: find its config, check the agent name
-        try:
-            project = Project.at(Path(args.config_root).expanduser()) if args.config_root else Project.find(Path.cwd())
-        except FileNotFoundError as e:
-            command.error(f"{e}. Run from a project with agents/, or pass --config-root")
-        except ProjectToolsError as e:
-            command.error(str(e))
-        agents = project.agents()
-        if (args.agent or "base") not in agents:  # a typo fails here, with the list of real ones
-            command.error(f"argument --agent: invalid choice: {args.agent or 'base'!r} (choose from {', '.join(agents)})")
-        new = dict(project=project, approver=approver, sandbox=sandbox, workspace=workspace, environment=args.environment)
+        new = dict(project=_project(args, command), approver=approver, sandbox=sandbox, workspace=workspace,
+                   environment=args.environment)
 
     if args.command == "run":
         task = " ".join(args.task).strip()
@@ -222,13 +215,7 @@ def main(argv: list[str] | None = None) -> None:
             run_cmd.error("the task is empty")  # prints usage and exits, like any other bad argument
 
     if getattr(args, "resume", None):
-        # A session's agent, workspace, and environment are fixed when it's created.
-        fixed = [flag for flag, value in (("--agent", args.agent), ("--workspace", workspace),
-                                          ("--environment", args.environment), ("--config-root", args.config_root)) if value]
-        if fixed:
-            chat_cmd.error(f"{', '.join(fixed)} can't be changed when resuming: the session keeps what it started with")
-        if not session_exists(args.resume):
-            chat_cmd.error(f"no session {args.resume!r}")
+        _check_resume(args, workspace, chat_cmd)
 
     # The one place a conversation is opened; problems become usage errors, not tracebacks.
     try:
@@ -251,6 +238,33 @@ def main(argv: list[str] | None = None) -> None:
         print(result.answer)
         return
     chat(conv)
+
+
+def _project(args: argparse.Namespace, command: argparse.ArgumentParser) -> Project:
+    """The project a new session's agent comes from: --config-root, else the nearest one at or
+    above the current folder. No project, a broken tools.py, or an agent name that isn't in it
+    is a usage error (prints usage and exits)."""
+    try:
+        project = Project.at(Path(args.config_root).expanduser()) if args.config_root else Project.find(Path.cwd())
+    except FileNotFoundError as e:
+        command.error(f"{e}. Run from a project with agents/, or pass --config-root")
+    except ProjectToolsError as e:
+        command.error(str(e))
+    agents = project.agents()
+    if (args.agent or "base") not in agents:  # a typo fails here, with the list of real ones
+        command.error(f"argument --agent: invalid choice: {args.agent or 'base'!r} (choose from {', '.join(agents)})")
+    return project
+
+
+def _check_resume(args: argparse.Namespace, workspace: Path | None, chat_cmd: argparse.ArgumentParser) -> None:
+    """A session's agent, workspace, and environment are fixed when it's created: resuming with
+    any of them, or with an id that is no session, is a usage error."""
+    fixed = [flag for flag, value in (("--agent", args.agent), ("--workspace", workspace),
+                                      ("--environment", args.environment), ("--config-root", args.config_root)) if value]
+    if fixed:
+        chat_cmd.error(f"{', '.join(fixed)} can't be changed when resuming: the session keeps what it started with")
+    if not session_exists(args.resume):
+        chat_cmd.error(f"no session {args.resume!r}")
 
 
 def _port(args: argparse.Namespace, command: argparse.ArgumentParser, default: int) -> int:

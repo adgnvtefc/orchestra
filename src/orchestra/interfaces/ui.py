@@ -32,13 +32,15 @@ from orchestra.session import list_sessions, trace_path
 from orchestra.tracer import read_turns
 
 DEFAULT_PORT = 8002  # the gateway's port (8001), plus one
+# How many parts a page's address has: /<app>/<section>/<item>, and inside a symphony, <section>/<item>.
+ITEM, ITEM_IN_SYMPHONY = 3, 2
 LATEST = 200  # an app's page shows this many of its latest records, unless asked for all
 
 # No scripts, no outside resources: even if some text got past pages.e(), a browser wouldn't run it.
 CONTENT_POLICY = "default-src 'none'; style-src 'unsafe-inline'"
 
 
-class NotFound(Exception):
+class NotFoundError(Exception):
     """The address names nothing: answered with a 404 page saying what's missing."""
 
 
@@ -54,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
         apps = known_apps()
         try:
             html = self._page(url.path, url.query, apps)
-        except NotFound as missing:
+        except NotFoundError as missing:
             return self._send(404, pages.not_found(apps, str(missing)))
         except ValueError as damaged:  # a log line that isn't a record: records.read says which file and line
             return self._send(500, pages.failed(apps, str(damaged)))
@@ -67,20 +69,20 @@ class Handler(BaseHTTPRequestHandler):
             return pages.home([(app, records.summarize(records.read(app))) for app in apps])
         app = parts[0]
         if app not in apps:
-            raise NotFound(f"There's no app called {app!r}.")
+            raise NotFoundError(f"There's no app called {app!r}.")
         if len(parts) == 1:
             return self._calls(app, apps, everything="all" in query.split("&"))
-        if len(parts) == 3 and parts[1] == "calls":
+        if len(parts) == ITEM and parts[1] == "calls":
             return self._call(app, apps, parts[2])
         if parts[1:] == ["sessions"]:
             return self._sessions(app, apps)
-        if len(parts) == 3 and parts[1] == "sessions":
+        if len(parts) == ITEM and parts[1] == "sessions":
             return self._session(app, apps, sessions_dir(app), parts[2])
         if parts[1:] == ["symphonies"]:
             return self._symphonies(app, apps)
-        if len(parts) >= 3 and parts[1] == "symphonies":
+        if len(parts) >= ITEM and parts[1] == "symphonies":
             return self._symphony(app, apps, parts[2], parts[3:])
-        raise NotFound(f"There's no page at {path}.")
+        raise NotFoundError(f"There's no page at {path}.")
 
     def _calls(self, app: str, apps: list[str], everything: bool) -> str:
         every = list(records.read(app))
@@ -95,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
     def _call(self, app: str, apps: list[str], record_id: str) -> str:
         record = records.find(record_id)
         if record is None or record["app"] != app:
-            raise NotFound(f"{app} has no record {record_id!r}.")
+            raise NotFoundError(f"{app} has no record {record_id!r}.")
         parent = records.find(record["parent"]) if record["parent"] else None
         return pages.call(app, apps, record, parent)
 
@@ -106,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
         """One session kept in `root` (the app's sessions, or a symphony's)."""
         meta = next((meta for meta in list_sessions(root) if meta["id"] == session_id), None)
         if meta is None:
-            raise NotFound(f"There's no session {session_id!r} there.")
+            raise NotFoundError(f"There's no session {session_id!r} there.")
         by_id = {record["id"]: record for record in records.read(app) if record["session"] == session_id}
         return pages.session(app, apps, meta, read_turns(trace_path(root, session_id)), by_id)
 
@@ -124,11 +126,11 @@ class Handler(BaseHTTPRequestHandler):
                 path = "/".join(rest[1:])
                 return pages.content_file(app, apps, name, path, text_of(opened.content_file(path)))
         except (FileNotFoundError, ValueError) as missing:  # ValueError: not a name a symphony can have
-            raise NotFound(str(missing)) from None
-        if len(rest) == 2 and rest[0] == "sessions":
+            raise NotFoundError(str(missing)) from None
+        if len(rest) == ITEM_IN_SYMPHONY and rest[0] == "sessions":
             return self._session(app, apps, opened.sessions_dir, rest[1])
         if rest:
-            raise NotFound(f"There's no page at /{app}/symphonies/{name}/{'/'.join(rest)}.")
+            raise NotFoundError(f"There's no page at /{app}/symphonies/{name}/{'/'.join(rest)}.")
         files = [(path, path.startswith(f"{symphony.STATIC_DIR}/")) for path in opened.files()]  # (path, read-only?)
         return pages.symphony(app, apps, opened.name, opened.agents, opened.created, opened.conductor,
                               files, opened.links, session_rows(opened.sessions_dir))

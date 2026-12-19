@@ -78,7 +78,7 @@ class Reply:
         return [{"role": "assistant", "content": None, "tool_calls": asked}, *results, self.message]
 
 
-def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float | None = None,
+def chat(*, app: str, model: str, messages: Sequence[dict], temperature: float | None = None,  # noqa: PLR0913 (the public call: each input is a named option)
          max_tokens: int | None = None, tools: list[dict] | None = None, metadata: dict | None = None,
          parent: str | None = None, session: str | None = None, symphony: str | None = None,
          ephemeral: bool = False, keep_images: bool = False,
