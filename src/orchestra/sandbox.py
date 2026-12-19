@@ -18,6 +18,7 @@ What a Seatbelt-sandboxed command can do:
             "permission denied" crashes them where "no" doesn't. The trade-off: a command that
             guesses an exact path can learn the file exists, never what's in it.
     network none outbound, unless the environment allows it (rules.network)
+    tools   macOS's real python3, git and make come first on its PATH (developer_tools() says why)
 
 Allow-lists, not deny-lists, for the same reason as the environment variables: a new
 secret is protected without anyone remembering to add it.
@@ -30,6 +31,9 @@ This confines *bash* only. read_file/write_file have their own path check (fs._r
 and run inside the harness process, which isn't sandboxed (it needs your API key).
 """
 
+import functools
+import shlex
+import subprocess
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -127,7 +131,29 @@ class Seatbelt:
         readable = tuple(p.resolve() for p in self.readable) + writable + read_only
         profile = seatbelt_profile(workspace, home=self.home.resolve(), network=self.network, readable=readable,
                                    writable=writable, read_only=read_only)
+        tools = developer_tools()
+        if tools is not None:  # the real python3 and git, ahead of /usr/bin's stand-ins for them
+            command = f'PATH={shlex.quote(str(tools))}:"$PATH"; export PATH\n{command}'
         return [str(SANDBOX_EXEC), "-p", profile, "/bin/sh", "-c", command], {"TMPDIR": str(tmp)}
+
+
+@functools.cache
+def developer_tools() -> Path | None:
+    """The folder that holds macOS's real python3, git and make, or None if they aren't installed.
+
+    /usr/bin has only stand-ins for them. Each call to a stand-in looks the real tool up and
+    then saves what it found in your temp folder. A sandboxed command may not write there, so
+    every `python3` or `git` printed "error: couldn't create cache file ... Operation not
+    permitted" before doing its work: noise an agent reads as a failure. Allowing that write
+    would let a sandboxed command change which program `git` runs for you later, so the
+    sandbox puts the real tools first on PATH, and the stand-ins are never used.
+    """
+    try:
+        found = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, text=True, timeout=10, check=False)
+    except OSError:
+        return None
+    folder = Path(found.stdout.strip()) / "usr" / "bin"
+    return folder if found.returncode == 0 and found.stdout.strip() and folder.is_dir() else None
 
 
 def available() -> bool:

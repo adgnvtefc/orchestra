@@ -111,6 +111,18 @@ class TestReads:
         )
         assert run(Seatbelt(home=layout.home), f'python3 -c "{script}"', layout.workspace) == (0, "True")
 
+    def test_python_and_git_print_nothing_extra(self, layout):
+        # /usr/bin's python3 and git are stand-ins that try to save a cache where the sandbox
+        # doesn't let them write, and say so on every call. The real tools come first on PATH.
+        assert run(Seatbelt(home=layout.home), 'python3 -c "print(6 * 7)"', layout.workspace) == (0, "42")
+        code, out = run(Seatbelt(home=layout.home), "git --version", layout.workspace)
+        assert code == 0 and out.startswith("git version") and "error" not in out
+
+    def test_without_developer_tools_the_command_is_left_as_it_is(self, layout, monkeypatch):
+        monkeypatch.setattr(sandbox, "developer_tools", lambda: None)
+        argv, _ = Seatbelt(home=layout.home).prepare("echo hi", layout.workspace)
+        assert argv[-1] == "echo hi"
+
     def test_git_sees_no_repository(self, layout):
         code, out = run(Seatbelt(home=layout.home), "git status", layout.workspace)
         assert "not a git repository" in out
@@ -217,6 +229,26 @@ class TestUnsandboxed:
 
     def test_name(self):
         assert (Unsandboxed().name, Seatbelt.name) == ("none", "seatbelt")
+
+
+class TestDeveloperTools:
+    """Where macOS's real python3 and git are; asked once, so each test asks the uncached function."""
+
+    def find(self, monkeypatch, answer):
+        monkeypatch.setattr(sandbox.subprocess, "run", answer)
+        return sandbox.developer_tools.__wrapped__()
+
+    def test_the_folder_xcode_select_names(self, monkeypatch, tmp_path):
+        (tmp_path / "usr" / "bin").mkdir(parents=True)
+        said = subprocess.CompletedProcess([], 0, stdout=f"{tmp_path}\n")
+        assert self.find(monkeypatch, lambda *a, **k: said) == tmp_path / "usr" / "bin"
+
+    def test_none_when_they_are_not_installed(self, monkeypatch, tmp_path):
+        def missing(*a, **k):
+            raise FileNotFoundError("xcode-select")
+        assert self.find(monkeypatch, missing) is None
+        assert self.find(monkeypatch, lambda *a, **k: subprocess.CompletedProcess([], 2, stdout="")) is None
+        assert self.find(monkeypatch, lambda *a, **k: subprocess.CompletedProcess([], 0, stdout=f"{tmp_path}/gone\n")) is None
 
 
 def test_seatbelt_refuses_where_unavailable(monkeypatch):
