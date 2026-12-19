@@ -9,7 +9,7 @@ the answer.
 import time
 from functools import partial
 
-from orchestra import records
+from orchestra import compaction, records
 from orchestra.calls import chat
 from orchestra.session import Session
 from orchestra.tools import Toolset
@@ -43,7 +43,8 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
     tracer.start(task, config, approver=toolset.policy.name, sandbox=toolset.context.sandbox.name)
 
     # The conversation IS the agent's memory. Every turn we send all of it: the system
-    # prompt, every earlier turn, and now this task.
+    # prompt, every earlier turn, and now this task. Once it has grown past half the model's
+    # window, compaction.view() sends a shorter form in its place (compaction.py has the rule).
     session.append({"role": "user", "content": task})
 
     for step in range(1, max_steps + 1):
@@ -51,7 +52,7 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
         # the session's app's log. The trace only notes which record it was.
         # run_tool and web matter to Claude only: it runs its tools during this call (_run_during),
         # and `web` (the agent file's `web: true`) says whether it may also search the web itself.
-        reply = chat(app=session.app, model=config["model"], messages=session.messages,
+        reply = chat(app=session.app, model=config["model"], messages=compaction.view(session),
                      temperature=config["temperature"], max_tokens=config.get("max_tokens"), tools=tools,
                      session=session.id, symphony=session.symphony,
                      ephemeral=session.ephemeral,
@@ -74,6 +75,7 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
         # the model needs to make tool calls for there to be indicated a final response
         if not reply.tool_calls:
             answer = reply.content or ""
+            _compact_if_long(session, config, reply, tracer, step)
             tracer.finish("answered")
             return answer
 
@@ -83,10 +85,23 @@ def run_agent(task: str, session: Session, config: dict, toolset: Toolset, trace
             tracer.tool_run(step, record_id, call, result)
             # give tool full context id
             session.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+        _compact_if_long(session, config, reply, tracer, step)
 
     answer = f"Stopped after {max_steps} steps without a final answer."
     tracer.finish("max_steps")
     return answer
+
+
+def _compact_if_long(session: Session, config: dict, reply, tracer: Tracer, step: int) -> None:
+    """After a step's messages are in the session: if that model call used more than half its
+    model's window, compact the session, so the next call is sent the shorter form. A compaction
+    that fails never costs the turn its answer: the trace says so, and the next call tries again."""
+    try:
+        did = compaction.after_call(session, config["model"], reply.usage["prompt"] + reply.usage["completion"])
+    except Exception as error:  # the summary call failed, or the provider couldn't be asked for the window
+        did = {"failed": f"{type(error).__name__}: {error}"}
+    if did:
+        tracer.compaction(step, did)
 
 
 def _run_during(toolset: Toolset, session: Session, tracer: Tracer, step: int, call: dict, parent: str | None) -> str:

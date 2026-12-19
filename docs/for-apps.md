@@ -158,6 +158,15 @@ curl $G/ana/sessions/<id>/notes -H "$H" -d '{"text": "Sent Tue 8:00 AM: gym"}'
   name). Decide who a call is for from those, never from the model's arguments.
 - An app can only reach its own sessions: a session id under another app's name is a 404.
 
+**Long sessions are compacted, and there is nothing to set.** A session sends its whole
+conversation on every call. Once a call uses more than half its model's context window, the
+model is from then on sent the system prompt, the session's oldest 3 messages, one summary of
+everything between, and the newest 3 messages (plus what follows). The session's file keeps
+every message; only what the model reads changes. So an app can keep one session going for as
+long as it likes (textbot keeps one per person), but must not count on the model remembering
+the middle of a long conversation word for word. The rule is in orchestra's README,
+"Compaction".
+
 ### Asking Claude instead of the local model
 
 Name a model `claude:<model>` (`claude:haiku`, `claude:sonnet`, `claude:opus`) and Claude answers,

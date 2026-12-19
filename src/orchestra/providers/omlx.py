@@ -155,6 +155,20 @@ def models() -> dict:
     return client().models.list().model_dump(exclude_unset=True)
 
 
+_windows: dict[str, int] = {}  # model -> its context window, once the server has said it (it doesn't change)
+
+
+def context_window(model: str) -> int | None:
+    """How many tokens `model` can be sent at once, as the server's model list says
+    (`max_model_len`, oMLX's own field). None if the server doesn't list the model or doesn't say."""
+    if model not in _windows:
+        said = next((entry.get("max_model_len") for entry in models().get("data", []) if entry.get("id") == model), None)
+        if not isinstance(said, int) or said <= 0:
+            return None
+        _windows[model] = said
+    return _windows[model]
+
+
 def accepts_key(key: str) -> bool:
     """Whether `key` is the model server's own API key.
 

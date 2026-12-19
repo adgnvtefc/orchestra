@@ -26,6 +26,7 @@ they're kept working, not extended, until an app needs them.
 | R33 | **The gateway runs symphony sessions for apps that aren't Python** (subroutiner, on the Mac's Python 3.9): open a symphony, start a session, take a turn, each one HTTP call. The app's `tools.py` runs in the gateway, and each tool is told its session and symphony. | done 2026-12-15 |
 | R34 | **A note**: a message added to a session with no model call (`conv.note()`, or the gateway's `/notes`), for something that happened outside it: a reminder going out, a change someone confirmed. It shows in the session's history in order. | done 2026-12-15 |
 | R35 | **A cut-off reply is never an agent's answer.** The turn ends as `cut_off` with no answer, and the cut-off text stays out of the conversation. An agent file's `max_tokens` caps each call, so endless thinking stops there. | done 2026-12-15 |
+| R36 | **Compaction:** a session that grows past half its model's context window is sent as the system prompt, its oldest 3 messages, one summary of everything between, and its newest 3 (cut oldest-first if that is still too long). Nothing is deleted. One rule for every session, with nothing to set: the limit comes from the model's window, not from an agent file (an agent is a capability; a limit is implementation). | done 2026-12-18 |
 | R17 | **Coverage:** every model call my apps make goes through orchestra (jewels, textbot, chaos). | 🟡 jewels and better-pixels (`chat()`). textbot since 2026-12-18: each person's chat is a session in their symphony, run by the gateway (R33). chaos's own code ran through the gateway unchanged (2026-11-21); switching it is one setting (`OMLX_BASE_URL`), not done yet |
 
 ## Entry points: three layers, each usable on its own
@@ -135,7 +136,7 @@ Decided 2026-11-21:
   iMessage history rather than storing a copy (R18). Details wait until symphonies are built.
   **Decided 2026-12-18:** the chat is kept, as one session in the person's symphony, beside their
   reminders' sessions ("i dont mind recording. sessions are recorded in imessage anyway"). The
-  session grows without limit until compaction exists, which is the next thing to build.
+  session grew without limit until compaction existed (R36, the same day).
 
 Decided 2026-11-22 (workshopped together; replaces Q9):
 

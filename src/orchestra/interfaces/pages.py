@@ -289,6 +289,9 @@ def _turn(app: str, turn: dict, by_id: dict[str, dict]) -> str:
     blocks = [f'<div class="block quiet"><span class=label>asked</span><pre class=words>{e(turn["task"])}</pre></div>']
     for step in turn["steps"]:
         record = by_id.get(step["record"])
+        if step["kind"] == "compaction":
+            blocks.append(_compaction_step(app, step, record))
+            continue
         if record is None:
             blocks.append(f"<p class=note>{e(step['kind'])}: its record ({e(str(step['record']))}) isn't in the log.</p>")
             continue
@@ -304,6 +307,17 @@ def _turn(app: str, turn: dict, by_id: dict[str, dict]) -> str:
         when = note["time"][:16].replace("T", " ")
         blocks.append(f'<div class="block quiet"><span class=label>note · {e(when)}</span><pre class=words>{e(note["text"])}</pre></div>')
     return f"<h2>Turn {turn['turn']} {_turn_pill(turn['outcome'])}</h2>" + "".join(blocks)
+
+
+def _compaction_step(app: str, step: dict, record: dict | None) -> str:
+    """Where a session was compacted: from here on the model is sent this summary in place of
+    the messages it stands for (compaction.py). The messages themselves are all still kept."""
+    if step.get("failed"):
+        return f'<div class="block quiet"><span class=label>compaction didn\'t happen</span><pre class=words>{e(step["failed"])}</pre></div>'
+    summary = ((record or {}).get("response") or {}).get("content") or "(the summary call's record isn't in the log)"
+    link = f' · <a href="/{quote(app)}/calls/{quote(record["id"])}"><u>open</u></a>' if record else ""
+    return (f'<div class="block quiet"><span class=label>compacted · {e(str(step.get("folded")))} earlier messages are now sent '
+            f'as this summary{link}</span><pre class=words>{e(summary)}</pre></div>')
 
 
 def _model_step(record: dict, aside: str) -> str:

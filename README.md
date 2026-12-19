@@ -219,7 +219,9 @@ A session:
 ```text
 ~/.orchestra/orchestra-cli/sessions/2026-10-21T18-55-51_base_66ec/
   session.json       id, app, agent, agent version, workspace, environment, created
-  messages.jsonl     the conversation: exactly what the model sees each turn
+  messages.jsonl     the conversation: every message, never rewritten
+  compaction.json    only once the session grew long: what the model is sent in place of
+                     the older messages (see "Compaction", next)
   trace.jsonl        the session's history: each turn's start and end, and the ids of its
                      model-call and tool-run records, in order
   workspace/         where the agent works (unless --workspace / workspace: chose another folder)
@@ -230,6 +232,40 @@ approver, and the sandbox. The model calls and tool runs themselves are records 
 `~/.orchestra/<app>/log/`: each holds which orchestra code ran (its version, how it was
 installed, and its git commit when knowable), and each tool record says who approved it
 (`auto-allow`, `auto-deny`, `human-allow`, `human-deny`).
+
+## Compaction: what a long session is sent as
+
+A session sends its whole conversation to the model on every call, so it grows until it no
+longer fits. Compaction is what happens then. **It is one rule, the same for every session,
+agent and app, and there is nothing to set** (`src/orchestra/compaction.py`):
+
+- **When:** right after a model call that used more than **half of its model's context
+  window** (prompt plus completion tokens, as the model server counted them). The window is
+  the one the server reports for that model (`max_model_len`: 262,144 tokens for
+  `Qwen3.8-27B-MLX-8bit`, so the limit is 131,072).
+- **What the model is sent from then on,** in this order:
+  1. the system prompt
+  2. the session's **oldest 3 messages**
+  3. **one summary** of everything between
+  4. the **newest 3 messages**, and whatever is added after them
+- **The summary** is written by one model call, recorded like any other (its record's
+  metadata says `{"compaction": true}`). At the next compaction, the old summary and the
+  messages after it become a new summary; the oldest 3 stay the session's first 3.
+- **A tool call is never separated from its results** (the model server rejects a result
+  without its call), so "3" can be 4 or more at an edge.
+- **If what's left is still over the limit,** it is cut by position, oldest first: the oldest
+  3 one at a time, then the summary, then the older of the newest messages. The system prompt
+  and the newest message are never cut.
+- **Nothing is deleted.** `messages.jsonl` keeps every message as it was. Only what the model
+  is sent changes, and that is kept beside it in `compaction.json`.
+
+Example: a chat of 400 messages goes over the limit. The model is then sent the system
+prompt, messages 1 to 3, a summary standing for messages 4 to 397, and messages 398 to 400.
+Message 401 arrives and is sent after those. The session's file still holds all 401.
+
+The trace notes where it happened (a `compaction` event after that model call), and the UI
+shows the summary there. A compaction that fails (the summary call errors, or is cut off)
+never costs the turn its answer: the trace says so and the next call tries again.
 
 ## Recorded model calls, from any app
 
@@ -435,7 +471,7 @@ always comes from the folder the session was created in).
 - **An agent on Claude isn't stopped by `max_steps`:** its whole turn is one model call, and Claude Code
   decides how many tools to call inside it. The 600-second limit on the call is the only stop.
 - **An agent on Claude is re-sent everything it read, every turn,** as a local agent is: a long session
-  in a symphony with big files sends them to Anthropic again each turn. Nothing trims a long conversation yet.
+  in a symphony with big files sends them to Anthropic again each turn. (A long conversation is compacted first: see "Compaction".)
 - **Writing and `bash` for an agent on Claude have been run once with the real model** (a write to
   `content/`, one sandboxed command). The rules are the same code as for a local agent. A tool that waits
   for a person's approval holds Claude's call open while it waits.
@@ -491,6 +527,17 @@ always comes from the folder the session was created in).
 - **The gateway doesn't stream yet** (`stream: true` is refused with a 400). No app needs it today.
 - **A call that times out is retried** (the SDK's default), so a stuck call takes up to about
   30 minutes to fail. Open question Q10 in `docs/requirements.md`.
+- **Compaction's limits:**
+  - *Thinking counts.* "Used" includes the tokens a model spent thinking, which aren't sent
+    back, so a session compacts a little earlier than its size alone would make it.
+  - *"Still too long" is a rough measure:* 3 characters to a token, with no tokenizer, so it
+    errs towards cutting. It only matters when single messages are huge.
+  - *Claude's window is a fixed floor* (200,000 tokens): the `claude` command doesn't report one.
+  - *A model the server reports no window for is never compacted.*
+  - *The call after a compaction is slower:* the server's prompt cache no longer matches from
+    the summary on.
+  - *What a summary leaves out is gone for the model* (not from the file). Only the oldest 3
+    and newest 3 messages are kept word for word.
 - **Model calls that bypass orchestra:** chaos (its own client). textbot's stopped on 2026-12-18:
   each person's chat is a session in their symphony, run by the gateway.
 - **In a symphony session, a folder path stops working in bash after a `cd`:** bash runs in a folder of
@@ -513,6 +560,7 @@ uv run pytest -m live         # also run real tasks against the model server
 ```
 
 ## Changelog
+- 12/18: compaction. A session that grows past half its model's context window is sent as the system prompt, its oldest 3 messages, a summary, and its newest 3. Nothing is deleted. One rule for every session, nothing to set.
 - 12/15: the gateway runs symphony sessions for apps over HTTP (subroutiner is the first), a note can be added to a session with no model call, a tool is told its session and symphony, an agent file can cap its model calls with `max_tokens`, and a cut-off reply ends a turn as "cut_off" with no answer.
 - 10/25: added a lot of tracking updates. roll back if bad.
 - 10/22: added functionality to import harness as library to external projects. NOTE: functionality as library has not been explicitly human tested yet. NOTE 2: TO NUKE CHANGES ROLLBACK TO LAST NON LIBRARY RELATED COMMIT.

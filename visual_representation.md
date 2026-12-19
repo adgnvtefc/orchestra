@@ -311,7 +311,7 @@ turn 2, request 1: [system] [user: turn 1 task] ... [assistant: turn 1 answer] [
 ```
 
 **Session vs. trace vs. records:** the session is the *current state* (exactly what the model
-sees next; later compaction may rewrite it); the trace is the *ground truth of the session's
+sees next, until it grows long: then compaction sends a shorter form, section 18); the trace is the *ground truth of the session's
 history* (what happened, in order, never rewritten); records hold the *content* of each model
 call and tool run (section 10). Why: [docs/decisions.md](docs/decisions.md).
 
@@ -828,6 +828,43 @@ gateway runs its sessions (`hosting.py`). One HTTP call is one turn.
 - `outcome`: `answered`, or `cut_off` / `max_steps` when there is no answer to use.
 - An app reaches only its own sessions: the path's app and symphony must be the session's.
 
+## 18. Compaction: what a long session is sent as
+
+One rule for every session (`compaction.py`). The session's file never changes; only what
+the model is sent does.
+
+```
+ messages.jsonl (kept whole, always)                       what the model is sent after compaction
+ ───────────────────────────────────                       ───────────────────────────────────────
+ 0    system prompt            ─────────────────────────►  system prompt
+ 1    oldest                   ─────────────────────────►  oldest 3 messages
+ 2      3
+ 3    messages
+ 4  ┐                                                       ┌──────────────────────────────────┐
+ ...│ everything between   ── one model call, recorded ──►  │ one summary, standing for 4..397 │
+ 397┘                                                       └──────────────────────────────────┘
+ 398  newest                   ─────────────────────────►  newest 3 messages
+ 399    3
+ 400  messages
+ 401  (added later)            ─────────────────────────►  ...and whatever comes after them
+```
+
+```
+ agent loop, each step:
+   chat(messages = compaction.view(session))          the whole session, or the shorter form
+   append the reply (and any tool results)
+   compaction.after_call(session, model, tokens used)
+        used  >  half the model's window?  ── no ──►  nothing
+              │ yes                                    (window: what the model server reports)
+              ▼
+        summarize everything between the oldest 3 and the newest 3   (old summary included)
+        still over the limit?  cut by position: oldest 3, then the summary, then older of the newest
+        write compaction.json; the trace gets a "compaction" event
+```
+
+- A tool call always stays with its results, so "3" can be 4 or more at an edge.
+- A failed summary call changes nothing: the turn's answer is returned, the next call tries again.
+
 ## Not built yet
 
 What's planned, in rough order. Each becomes a diagram change when it lands.
@@ -839,5 +876,4 @@ What's planned, in rough order. Each becomes a diagram change when it lands.
 - **More ways to read records:** a session as a tree of its records; search.
 - **Reading traces:** `orchestra show <trace>` to print a past run readably, and a summary line (steps, tokens, cache hits, time) at the end of each run.
 - **More tools:** `list_dir`, `edit`, eventually `web_search` and MCP servers.
-- **Context management:** compaction when the conversation nears the 32k window.
 - **Claude, the rest:** images; a limit on how many tools one turn may call.

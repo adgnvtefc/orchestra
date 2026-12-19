@@ -1,7 +1,8 @@
 """Providers: how the harness reaches a model.
 
     omlx.py         the local oMLX server (OpenAI-compatible): client(), send(), and for a
-                    gateway in front of it: models(), accepts_key(), error_response()
+                    gateway in front of it: models(), accepts_key(), error_response();
+                    context_window() is what the server says a model can read at once
     claude_cli.py   Claude, through the `claude` command on this Mac: send(), and for a gateway:
                     models(), error_response(). Not local, and limited to chat, web search and
                     the caller's own tools (the module says how)
@@ -22,7 +23,7 @@ from orchestra.providers import claude_cli, omlx
 from orchestra.providers.claude_cli import ClaudeError
 from orchestra.providers.omlx import MissingAPIKey, ServerError, accepts_key
 
-__all__ = ["ClaudeError", "MissingAPIKey", "ServerError", "accepts_key", "check", "error_response", "models", "send"]
+__all__ = ["ClaudeError", "MissingAPIKey", "ServerError", "accepts_key", "check", "context_window", "error_response", "models", "send"]
 
 
 def send(request: dict, run_tool: Callable[[dict], str] | None = None) -> dict:
@@ -48,6 +49,12 @@ def check(model: str) -> None:
         claude_cli.check()
     else:
         omlx.client()
+
+
+def context_window(model: str) -> int | None:
+    """How many tokens `model` can be sent at once, or None if its provider can't say.
+    compaction.py decides from this when a session has grown too long."""
+    return claude_cli.CONTEXT_WINDOW if claude_cli.handles(model) else omlx.context_window(model)
 
 
 def models() -> dict:

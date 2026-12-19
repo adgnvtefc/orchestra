@@ -1,14 +1,16 @@
 """Sessions: a conversation that persists across turns and can be resumed from disk.
 
-A session is the agent's *memory*: exactly the messages the model will see next
-turn. A trace is the *record* of what happened. They're kept apart on purpose:
-compaction (later) will rewrite a session's history, while traces never change.
+A session is the agent's *memory*: every message of the conversation, never rewritten. A
+trace is the *record* of what happened. What the model is actually sent is the whole memory
+until it grows long; after that a shorter form, worked out by compaction.py.
 
 On disk, one folder per session:
 
     sessions/<id>/session.json      id, app, symphony, ephemeral, agent, agent_version, workspace, config_root, environment, created: written once
     sessions/<id>/messages.jsonl    the conversation, one message per line, appended as it happens
     sessions/<id>/trace.jsonl       the session's history, in order: each turn's events (tracer.py)
+    sessions/<id>/compaction.json   only once it was compacted: what the model is sent in place of the
+                                    older messages (compaction.py owns it)
     sessions/<id>/workspace/        where the agent works, unless the session was given another folder
     sessions/<id>/folders/          a symphony session's only: where its commands run, a shortcut to each
                                     of its named folders (made by the bash tool; removed with its scratch)

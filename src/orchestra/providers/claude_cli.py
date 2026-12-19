@@ -354,6 +354,11 @@ def _result_text(content) -> str:
     return json.dumps(content)
 
 
+# The `claude` command doesn't say its models' context windows, so this is the one every Claude
+# model it offers has at least: a floor, used only to decide when a session is compacted.
+CONTEXT_WINDOW = 200_000
+
+
 def models() -> list[dict]:
     """Claude's models as entries for a gateway's model list, in the OpenAI shape:
     [{"id": "claude:sonnet", "object": "model", "owned_by": "anthropic"}, ...].

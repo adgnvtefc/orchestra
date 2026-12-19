@@ -61,7 +61,9 @@ def read_turns(path: Path) -> list[dict]:
 
     `outcome` is turn_end's ("answered", "max_steps", "crashed", ...), or None for a turn with
     no turn_end (still running, or killed). `steps` are its model calls and tool runs in the
-    order they happened: {"kind": "model_call" or "tool_run", "record": the record's id}.
+    order they happened: {"kind": "model_call" or "tool_run", "record": the record's id}, and
+    {"kind": "compaction", "record": the summary call's, "folded": how many messages it stands
+    for, "failed": why, if it didn't happen} where the session was compacted.
     `notes` are the messages added after it and before the next turn: {"time", "text"}. (A note
     added before a session's first turn belongs to no turn, and isn't in this list.)
     """
@@ -76,6 +78,9 @@ def read_turns(path: Path) -> list[dict]:
                               "outcome": None, "error": None, "steps": [], "notes": []})
             elif kind in ("model_call", "tool_run") and turns:
                 turns[-1]["steps"].append({"kind": kind, "record": event["record"]})
+            elif kind == "compaction" and turns:
+                turns[-1]["steps"].append({"kind": kind, "record": event.get("record"), "folded": event.get("folded"),
+                                           "failed": event.get("failed")})
             elif kind == "turn_end" and turns:
                 turns[-1].update(outcome=event["outcome"], error=event.get("error"))
             elif kind == "note" and turns:
@@ -159,6 +164,12 @@ class Tracer:
         self.tool_calls += 1
         name, arguments = call["function"]["name"], call["function"]["arguments"]
         self.event("tool_run", step=step, record=record_id, live={"name": name, "arguments": arguments, "result": result})
+
+    def compaction(self, step: int, did: dict) -> None:
+        """The session was compacted after a model call (compaction.py), or an attempt failed.
+        `did`: {"used", "limit", "folded", "record"} with the summary call's record id, or
+        {"failed": why}. From here on the model is sent the shorter form."""
+        self.event("compaction", step=step, **did)
 
     def note(self, text: str) -> None:
         """A message was added to the session between turns. Nothing else records it, so the
